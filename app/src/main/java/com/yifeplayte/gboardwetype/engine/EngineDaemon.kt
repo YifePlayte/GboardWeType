@@ -387,7 +387,7 @@ class EngineDaemon(
      * `!dcsc!CurrentInfoV3` LevelDB entry. `user_dict_upload.bin` stores the
      * silent-upload config state (last update-config time and max message id).
      */
-    fun syncStatus(): JSONObject = synchronized(lock) {
+    fun syncStatus(): JSONObject {
         val result = JSONObject()
         result.put("hasRecord", false)
         val file = File(workDir, "userdict/persistent_data/user_dict_upload.bin")
@@ -433,7 +433,9 @@ class EngineDaemon(
         }
         result.put("learnedWords", words)
         result.put("hookFailures", JSONArray(hookFailures))
-        result
+        result.put("engineReady", isReady)
+        result.put("lastError", lastError.orEmpty())
+        return result
     }
 
     /**
@@ -716,6 +718,16 @@ class EngineDaemon(
                 activeUin = runCatching { JSONObject(resolvedIdentity).optLong("uin").toString() }
                     .getOrDefault(activeUin)
                 if (guestIdentity != resolvedIdentity) writeGuestIdentity(resolvedIdentity)
+            }
+            runCatching {
+                android.system.Os.setenv("WETYPE_APP_VER", WeTypeProtocol.APP_VER, true)
+            }
+            runCatching {
+                android.system.Os.setenv(
+                    "WETYPE_PACKAGE_TYPE",
+                    WeTypeProtocol.PACKAGE_TYPE.toString(),
+                    true,
+                )
             }
             if (!NativeEngine.start(
                     jniLib.absolutePath,

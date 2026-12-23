@@ -49,7 +49,8 @@ object EngineImport {
         val sha256 = json.getString("sha256")
         val size = json.getLong("size")
         val importId = json.optString("importId")
-        if (size <= 0 || !apkFile(context).isFile) return null
+        val apk = apkFile(context)
+        if (size <= 0 || !apk.isFile || apk.length() != size) return null
         if (EngineSpecs.bySha256(sha256) == null) return null
         EngineApkMeta(version, sha256, size, importId)
     }.getOrNull()
@@ -132,6 +133,20 @@ object EngineImport {
         // and skips installing hooks.
         mSP.put(EngineGuest.PREF_IMPORTED, false)
         HostRestart.restartGboard()
+        // Remove guest state immediately too; do not leave engine payload or
+        // clipboard/dex prefs on disk if Gboard is not started again.
+        val cleanup = Terminal.exec(
+            "rm -rf '$GBOARD_GUEST_DIR' && rm -f " +
+                "'$GBOARD_DATA_DIR/shared_prefs/gboard_wetype_clipboard.xml' " +
+                "'$GBOARD_DATA_DIR/shared_prefs/gboard_wetype_dex_cache.xml'",
+            timeoutSeconds = 30L,
+        )
+        if (!cleanup.isSuccess) {
+            Log.w(
+                "GboardWeType",
+                "guest cleanup failed: ${cleanup.err.joinToString(" ").take(160)}",
+            )
+        }
     }
 
     /**

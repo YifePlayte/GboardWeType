@@ -77,6 +77,7 @@
     <string name="engine_import_unreadable">Unable to read the selected file</string>
     <string name="engine_import_unsupported">Not a supported WeType APK</string>
     <string name="engine_import_write_failed">Unable to write the Gboard engine directory: %1$s</string>
+    <string name="engine_clearing">Clearing…</string>
     <string name="engine_importing">Validating and copying APK…</string>
     <string name="aux_input_title">Auxiliary input</string>
     <string name="aux_input_summary">Double-space period, fuzzy pinyin, English auto-correct and association</string>
@@ -208,6 +209,7 @@ These words are only used to improve your voice input and for no other purpose.<
     <string name="sync_status_cloud_msg">Cloud message ID</string>
     <string name="sync_status_no_record">No local sync record yet</string>
     <string name="sync_status_never">Never</string>
+    <string name="sync_status_engine_error">Engine error: %1$s</string>
     <string name="sync_status_hook_section">Kernel hooks</string>
     <string name="sync_status_hook_degraded">Hooks not installed: %1$s</string>
     <string name="sync_status_group_section">Device group</string>

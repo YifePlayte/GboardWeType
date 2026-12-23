@@ -83,6 +83,8 @@ private data class LocalSyncStatus(
     val learnedTotal: Int,
     val learnedWords: List<LearnedWord>,
     val hookFailures: List<String> = emptyList(),
+    val engineReady: Boolean = true,
+    val engineError: String = "",
 )
 
 private class SyncSnapshot {
@@ -155,6 +157,8 @@ fun SyncStatusPage(identityJson: String, onBack: () -> Unit) {
                         learnedTotal = json.optInt("learnedTotal", words.size),
                         learnedWords = words,
                         hookFailures = hookFailures,
+                        engineReady = json.optBoolean("engineReady", true),
+                        engineError = json.optString("lastError", ""),
                     )
                 }.onFailure { snap.statusError = it.message.orEmpty() }
 
@@ -177,6 +181,7 @@ fun SyncStatusPage(identityJson: String, onBack: () -> Unit) {
     LaunchedEffect(Unit) { load() }
 
     val hookFailures = status?.hookFailures.orEmpty()
+    val engineError = status?.engineError.orEmpty()
 
     PageScaffold(
         title = stringResource(R.string.sync_status_title),
@@ -287,6 +292,25 @@ fun SyncStatusPage(identityJson: String, onBack: () -> Unit) {
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                if (engineError.isNotEmpty()) {
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .padding(bottom = 12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.sync_status_engine_error, engineError),
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                color = MiuixTheme.colorScheme.onBackgroundVariant,
+                                modifier = Modifier.padding(16.dp),
+                            )
                         }
                     }
                 }

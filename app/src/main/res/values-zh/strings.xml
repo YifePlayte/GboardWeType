@@ -75,6 +75,7 @@
     <string name="engine_import_unreadable">无法读取所选文件</string>
     <string name="engine_import_unsupported">不是受支持的微信输入法 APK</string>
     <string name="engine_import_write_failed">无法写入 Gboard 引擎目录：%1$s</string>
+    <string name="engine_clearing">正在清除…</string>
     <string name="engine_importing">正在校验并复制 APK…</string>
     <string name="aux_input_title">辅助输入</string>
     <string name="aux_input_summary">双击空格句号、模糊拼音、英文自动改正与输入后联想</string>
@@ -208,6 +209,7 @@
     <string name="sync_status_cloud_msg">云端消息 ID</string>
     <string name="sync_status_no_record">暂无本地同步记录</string>
     <string name="sync_status_never">从未同步</string>
+    <string name="sync_status_engine_error">引擎错误：%1$s</string>
     <string name="sync_status_hook_section">内核 Hook</string>
     <string name="sync_status_hook_degraded">以下 Hook 未安装：%1$s</string>
     <string name="sync_status_group_section">设备组</string>
