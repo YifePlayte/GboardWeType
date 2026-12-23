@@ -4,6 +4,9 @@
     <string name="module_status_active_desc">GboardWeType 正在工作</string>
     <string name="module_status_no_engine">未导入微信输入法</string>
     <string name="module_status_no_engine_desc">请先在下方「微信输入法引擎」导入官方 APK 后使用</string>
+    <string name="module_status_degraded">部分功能异常</string>
+    <string name="module_status_engine_error">引擎：%1$s</string>
+    <string name="module_status_hook_failures">未安装 Hook：%1$s</string>
     <string name="module_status_inactive">未激活</string>
     <string name="module_status_inactive_desc">请在 LSPosed 中启用模块</string>
     <string name="restart">重启</string>

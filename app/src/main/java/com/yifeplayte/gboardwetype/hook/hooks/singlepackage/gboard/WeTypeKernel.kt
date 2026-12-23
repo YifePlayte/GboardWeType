@@ -403,6 +403,16 @@ object WeTypeKernel : BaseHook() {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
     }.getOrDefault("unknown")
 
+    private fun writeRuntimeStatus(baseDir: File, failures: List<String>, error: String) {
+        runCatching {
+            val status = JSONObject()
+                .put("hookFailures", JSONArray(failures))
+                .put("engineReady", false)
+                .put("lastError", error)
+            File(baseDir, EngineGuest.STATUS_NAME).writeText(status.toString())
+        }.onFailure { Log.w("WeType runtime status write failed", it) }
+    }
+
     private fun setup(context: Context) {
         if (!XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)) {
             // The module cleared the import. Clean everything this module
@@ -426,11 +436,19 @@ object WeTypeKernel : BaseHook() {
             return
         }
         Log.i("WeType kernel init Gboard version=${hostVersion(context)}")
-        val refs = runCatching {
+        val refsResult = runCatching {
             DexKitCache.open(context, context.applicationInfo.sourceDir)
-        }.onFailure {
-            Log.e("WeType kernel init failed", it)
-        }.getOrNull() ?: return
+        }
+        refsResult.onFailure { Log.e("WeType kernel init failed", it) }
+        val refs = refsResult.getOrNull()
+        if (refs == null) {
+            writeRuntimeStatus(
+                baseDir,
+                listOf("DexKitCache"),
+                refsResult.exceptionOrNull()?.message ?: "Gboard structure resolution failed",
+            )
+            return
+        }
         this.refs = refs
         val moduleApk = ModuleApk.locate()
         if (moduleApk == null) {

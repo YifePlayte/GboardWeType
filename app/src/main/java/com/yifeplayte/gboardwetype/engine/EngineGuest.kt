@@ -10,6 +10,7 @@ object EngineGuest {
     const val META_NAME = "engine-import.meta.json"
     const val MARKER_NAME = "engine.payload"
     const val IDENTITY_NAME = "identity.json"
+    const val STATUS_NAME = "runtime-status.json"
     const val PREF_IMPORTED = "engine_imported"
     /** Bumped whenever the extracted payload layout/libraries change. */
     const val PAYLOAD_VERSION = "wetype-${WeTypeProtocol.VERSION_NAME}-v3"

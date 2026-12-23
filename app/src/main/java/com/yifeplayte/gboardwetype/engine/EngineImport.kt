@@ -20,6 +20,11 @@ data class EngineApkMeta(
     val importId: String = "",
 )
 
+data class EngineRuntimeStatus(
+    val hookFailures: List<String> = emptyList(),
+    val engineError: String = "",
+)
+
 /**
  * Module-app side of runtime engine import: copies the user-selected official
  * WeType APK into module-private storage and validates it by SHA-256.
@@ -191,6 +196,22 @@ object EngineImport {
 
     /** Reads the unified identity persisted by the Gboard process after migration. */
     fun readGuestIdentity(): String? = readGuestText(EngineGuest.IDENTITY_NAME)
+
+    /** Reads hook/engine health written by the Gboard process. */
+    fun readRuntimeStatus(): EngineRuntimeStatus? = runCatching {
+        val raw = readGuestText(EngineGuest.STATUS_NAME) ?: return null
+        val json = JSONObject(raw)
+        val failures = ArrayList<String>()
+        json.optJSONArray("hookFailures")?.let { array ->
+            for (i in 0 until array.length()) {
+                array.optString(i, "").takeIf { it.isNotBlank() }?.let(failures::add)
+            }
+        }
+        EngineRuntimeStatus(
+            hookFailures = failures,
+            engineError = json.optString("lastError", ""),
+        )
+    }.getOrNull()
 
     /** Pushes a unified identity into the Gboard guest dir (used during UI sync). */
     fun writeGuestIdentity(json: String) {

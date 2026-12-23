@@ -137,7 +137,9 @@ object WeTypePush {
             override fun onInitEnd(code: Int, changed: Boolean, uin: Long) {
                 Log.i(TAG, "wetap init end code=$code changed=$changed uin=$uin")
                 initCode = code
-                initLatch?.countDown()
+                // wetap may emit an intermediate non-zero code before the
+                // actual init result; only success completes initialization.
+                if (code == 0) initLatch?.countDown()
             }
 
             override fun onTaskEnd(

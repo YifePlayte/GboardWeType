@@ -11,6 +11,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import com.yifeplayte.gboardwetype.App
@@ -30,6 +32,10 @@ import com.yifeplayte.gboardwetype.activity.sections.gboard
 import com.yifeplayte.gboardwetype.activity.ui.LocalRestartRequest
 import com.yifeplayte.gboardwetype.activity.ui.StatusCard
 import com.yifeplayte.gboardwetype.activity.ui.WithServiceReady
+import com.yifeplayte.gboardwetype.engine.EngineImport
+import com.yifeplayte.gboardwetype.engine.EngineRuntimeStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.yifeplayte.gboardwetype.utils.SharedPreferences.isModuleActivated
 import top.yukonga.miuix.kmp.basic.VerticalScrollBar
 import top.yukonga.miuix.kmp.basic.rememberScrollBarAdapter
@@ -40,10 +46,12 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 @OptIn(ExperimentalScrollBarApi::class)
 @Composable
 fun HomePage(engineImported: Boolean = true) {
+    val context = LocalContext.current
     val lazyListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val inputBringIntoView = remember { BringIntoViewRequester() }
     var inputFocused by remember { mutableStateOf(false) }
+    var runtimeStatus by remember { mutableStateOf<EngineRuntimeStatus?>(null) }
 
     var serviceReady by remember { mutableStateOf(App.mService != null) }
     DisposableEffect(Unit) {
@@ -55,6 +63,14 @@ fun HomePage(engineImported: Boolean = true) {
         App.addServiceStateListener(listener, notifyImmediately = true)
         onDispose {
             App.removeServiceStateListener(listener)
+        }
+    }
+
+    LaunchedEffect(serviceReady, engineImported) {
+        runtimeStatus = if (serviceReady && engineImported) {
+            withContext(Dispatchers.IO) { EngineImport.readRuntimeStatus() }
+        } else {
+            null
         }
     }
 
@@ -90,6 +106,8 @@ fun HomePage(engineImported: Boolean = true) {
                             StatusCard(
                                 isActive = serviceReady && isModuleActivated,
                                 engineImported = engineImported,
+                                hookFailures = runtimeStatus?.hookFailures.orEmpty(),
+                                engineError = runtimeStatus?.engineError.orEmpty(),
                             )
                         }
                         gboard(

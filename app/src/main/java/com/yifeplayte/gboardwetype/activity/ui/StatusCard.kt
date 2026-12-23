@@ -28,7 +28,26 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
-fun StatusCard(isActive: Boolean, engineImported: Boolean = true) {
+fun StatusCard(
+    isActive: Boolean,
+    engineImported: Boolean = true,
+    hookFailures: List<String> = emptyList(),
+    engineError: String = "",
+) {
+    val degradedDetail = buildString {
+        if (engineError.isNotBlank()) {
+            append(stringResource(R.string.module_status_engine_error, engineError))
+        }
+        if (hookFailures.isNotEmpty()) {
+            if (isNotEmpty()) append('\n')
+            append(
+                stringResource(
+                    R.string.module_status_hook_failures,
+                    hookFailures.joinToString(", "),
+                )
+            )
+        }
+    }
     when {
         !isActive -> InactiveCard(
             title = stringResource(R.string.module_status_inactive),
@@ -37,6 +56,10 @@ fun StatusCard(isActive: Boolean, engineImported: Boolean = true) {
         !engineImported -> InactiveCard(
             title = stringResource(R.string.module_status_no_engine),
             summary = stringResource(R.string.module_status_no_engine_desc),
+        )
+        degradedDetail.isNotBlank() -> InactiveCard(
+            title = stringResource(R.string.module_status_degraded),
+            summary = degradedDetail,
         )
         else -> ActiveCard()
     }

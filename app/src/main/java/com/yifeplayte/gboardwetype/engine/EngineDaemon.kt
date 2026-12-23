@@ -54,7 +54,20 @@ class EngineDaemon(
     private var hookFailures: List<String> = emptyList()
 
     fun setHookFailures(failures: Collection<String>) {
-        hookFailures = failures.toList()
+        synchronized(lock) {
+            hookFailures = failures.toList()
+            writeRuntimeStatusLocked()
+        }
+    }
+
+    private fun writeRuntimeStatusLocked() {
+        runCatching {
+            val status = JSONObject()
+                .put("hookFailures", JSONArray(hookFailures))
+                .put("engineReady", isReady)
+                .put("lastError", lastError.orEmpty())
+            File(baseDir, EngineGuest.STATUS_NAME).writeText(status.toString())
+        }.onFailure { EngineLog.w("WeType runtime status write failed", it) }
     }
 
     /** Native candidate-event push sink (set by the Gboard adapter). */
@@ -753,6 +766,7 @@ class EngineDaemon(
             runCatching { NativeEngine.command("WS") }
             isReady = true
             lastError = null
+            writeRuntimeStatusLocked()
             sentContext = null
             sentProfile = null
             pendingGroupSync?.let { (gid, fs, hv) ->
@@ -766,6 +780,7 @@ class EngineDaemon(
             lastError = t.message
             EngineLog.e("WeType engine start failed", t)
             stopLocked()
+            writeRuntimeStatusLocked()
             false
         }
     }
@@ -778,6 +793,7 @@ class EngineDaemon(
         generation = 0
         lastWords = emptyList()
         lastIndices = emptyList()
+        writeRuntimeStatusLocked()
     }
 
     private data class ImportedMeta(
