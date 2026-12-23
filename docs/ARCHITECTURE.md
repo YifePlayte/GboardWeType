@@ -55,9 +55,11 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 - **词库/常用语**：引擎按设备组配置做增量同步；`UserDictStore` 只读解析
   `work/userdict/` 下的 LevelDB（`!v2u!<拼音>` 自动学习词、`!dcsc!CurrentInfoV3`
   同步状态）。
-- **剪贴板**：`ClipboardSync` 监听本机文本/图片剪贴板；文本走 4814/36，图片经
-  4814/60 获取 COS 地址上传后发送 TypeImageCos；远端更新由 wetap 推送（eventType 4/7）
-  触发应用，无周期轮询，约 60 秒节流刷新。
+- **剪贴板**：`ClipboardSync` 监听本机文本/图片剪贴板；小文本内联 TypeTextOri，
+  大文本（>64KB）和图片经 4814/60 获取 HTTPS COS 地址上传，分别发送 TypeTextCos
+  与 TypeImageCos（图片 AES/CTR 加密）；媒体下载/上传在独立 media executor 执行，
+  远端更新由 wetap 推送（eventType 4/7）触发，无周期轮询，约 60 秒节流刷新。
+  接收图片保存到 MediaStore（仅保留最近一张并清理旧条目）。
 - **功能开关**：`CrossDeviceSyncPage` 调 4814/39 并广播给 Gboard 进程；
   Gboard 收到 wetap 推送或刷新设备组后，通过带 token 的 `ACTION_GROUP_CHANGED`
   广播回 UI，页面实时更新，下拉刷新作为兜底。

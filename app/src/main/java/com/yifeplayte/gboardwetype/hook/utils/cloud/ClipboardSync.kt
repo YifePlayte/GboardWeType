@@ -34,21 +34,25 @@ object ClipboardSync {
     private const val KEY_GROUP_ID = "group_id"
     private const val KEY_VERSION = "version"
     private const val KEY_LAST_FETCH_AT = "last_fetch_at"
+    private const val KEY_LAST_IMAGE_URI = "last_image_uri"
     private const val CLIPBOARD_SWITCH = 1L
     private const val REFRESH_THROTTLE_MS = 60_000L
     private const val SUPPRESS_WINDOW_MS = 5_000L
     private const val SEND_DEDUP_WINDOW_MS = 2_000L
-    private const val MAX_SEND_TEXT_BYTES = 256 * 1024
+    private const val MAX_SEND_TEXT_BYTES = ClipboardMedia.MAX_TEXT_BYTES
     private const val MAX_RECEIVE_TEXT_BYTES = ClipboardMedia.MAX_TEXT_BYTES
+    private const val TEXT_COS_THRESHOLD_BYTES = 64 * 1024
     private const val MAX_CONTROL_PAYLOAD_BYTES = 32 * 1024
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private fun createExecutor(): ExecutorService =
+    private fun createExecutor(name: String): ExecutorService =
         Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "GboardWeTypeClipboard").apply { isDaemon = true }
+            Thread(runnable, name).apply { isDaemon = true }
         }
     @Volatile
-    private var executor: ExecutorService = createExecutor()
+    private var executor: ExecutorService = createExecutor("GboardWeTypeClipboard")
+    @Volatile
+    private var mediaExecutor: ExecutorService = createExecutor("GboardWeTypeClipboardMedia")
     private val lock = Any()
 
     @Volatile
@@ -88,20 +92,29 @@ object ClipboardSync {
     @Volatile
     private var lastRefreshErrorAt = 0L
 
+    @Volatile
     private var prefs: SharedPreferences? = null
     private var listener: ClipboardManager.OnPrimaryClipChangedListener? = null
 
     /** Removes persisted clipboard sync state when the imported APK is cleared. */
     fun clear(context: Context) {
+        val oldImageUri = runCatching {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_LAST_IMAGE_URI, "")
+                .orEmpty()
+        }.getOrDefault("")
         runCatching { context.deleteSharedPreferences(PREF_NAME) }
         val oldListener: ClipboardManager.OnPrimaryClipChangedListener?
         val oldContext: Context?
         val oldExecutor: ExecutorService
+        val oldMediaExecutor: ExecutorService
         synchronized(lock) {
             oldListener = listener
             oldContext = appContext
             oldExecutor = executor
-            executor = createExecutor()
+            oldMediaExecutor = mediaExecutor
+            mediaExecutor = createExecutor("GboardWeTypeClipboardMedia")
+            executor = createExecutor("GboardWeTypeClipboard")
             listener = null
             started = false
             appContext = null
@@ -124,6 +137,10 @@ object ClipboardSync {
             prefs = null
         }
         runCatching { oldExecutor.shutdownNow() }
+        runCatching { oldMediaExecutor.shutdownNow() }
+        if (oldImageUri.isNotBlank()) {
+            runCatching { context.contentResolver.delete(Uri.parse(oldImageUri), null, null) }
+        }
         if (oldListener != null && oldContext != null) {
             mainHandler.post {
                 runCatching {
@@ -285,7 +302,7 @@ object ClipboardSync {
             val currentGroup = groupId
             val currentSwitch = funcSwitch
             if (currentGroup == 0L || currentSwitch and CLIPBOARD_SWITCH == 0L) return
-            executor.execute { sendImage(ctx, uri, mime) }
+            mediaExecutor.execute { sendImage(ctx, uri, mime) }
             return
         }
         val text = runCatching { item.text?.toString() }.getOrNull() ?: return
@@ -393,12 +410,33 @@ object ClipboardSync {
             Log.i(TAG, "clipboard sync skip local text bytes=${bytes.size}")
             return
         }
+        val useCos = bytes.size > TEXT_COS_THRESHOLD_BYTES
         val result = runCatching {
-            WeChatPairing.sendClipboardText(identity, name, gid, text)
+            if (!useCos) {
+                WeChatPairing.sendClipboardText(identity, name, gid, text)
+            } else {
+                val upload = WeChatPairing.requestClipboardUpload(identity, name, "txt")
+                if (upload.fileSizeLimitKB > 0L &&
+                    bytes.size.toLong() > upload.fileSizeLimitKB * 1024L
+                ) {
+                    throw IOException("clipboard text exceeds ${upload.fileSizeLimitKB}KB")
+                }
+                ClipboardMedia.put(upload.uploadUrl, bytes)
+                WeChatPairing.sendClipboardMessage(
+                    identityJson = identity,
+                    deviceName = name,
+                    groupId = gid,
+                    type = WeChatPairing.CLIPBOARD_TYPE_TEXT_COS,
+                    binaryData = upload.downloadUrl.toByteArray(Charsets.UTF_8),
+                )
+            }
         }
         result.onSuccess { version ->
             if (version > 0L) saveVersion(version, gid)
-            Log.i(TAG, "clipboard sync sent chars=${text.length} version=$version")
+            Log.i(
+                TAG,
+                "clipboard sync sent chars=${text.length} cos=$useCos version=$version",
+            )
         }.onFailure { error ->
             Log.w(TAG, "clipboard sync send failed: ${error.message}", error)
         }
@@ -554,8 +592,10 @@ object ClipboardSync {
                 }
                 applyRemoteText(text, message)
             }
-            WeChatPairing.CLIPBOARD_TYPE_TEXT_COS -> receiveTextCos(message)
-            WeChatPairing.CLIPBOARD_TYPE_IMAGE_COS -> receiveImageCos(message)
+            WeChatPairing.CLIPBOARD_TYPE_TEXT_COS ->
+                mediaExecutor.execute { receiveTextCos(message) }
+            WeChatPairing.CLIPBOARD_TYPE_IMAGE_COS ->
+                mediaExecutor.execute { receiveImageCos(message) }
         }
     }
 
@@ -628,7 +668,9 @@ object ClipboardSync {
                 "clipboard sync image received bytes=$size mime=${kind.mime} " +
                     "version=${message.version} from=${message.fromUin}",
             )
-            applyRemoteImage(uri, kind, message)
+            val previousUri = prefs?.getString(KEY_LAST_IMAGE_URI, "").orEmpty()
+            prefs?.edit()?.putString(KEY_LAST_IMAGE_URI, uri.toString())?.apply()
+            applyRemoteImage(uri, kind, message, previousUri)
         }.onFailure { error ->
             Log.w(TAG, "clipboard sync imageCos failed: ${error.message}", error)
         }
@@ -672,6 +714,7 @@ object ClipboardSync {
         uri: Uri,
         kind: ClipboardMedia.ImageKind,
         message: WeChatPairing.ClipboardMessage,
+        previousUri: String = "",
     ) {
         val now = System.currentTimeMillis()
         if (isExpired(message)) {
@@ -697,6 +740,11 @@ object ClipboardSync {
                     "clipboard sync applied remote image mime=${kind.mime} " +
                         "version=${message.version} from=${message.fromUin}",
                 )
+                if (previousUri.isNotBlank() && previousUri != uri.toString()) {
+                    runCatching {
+                        ctx.contentResolver.delete(Uri.parse(previousUri), null, null)
+                    }
+                }
             }.onFailure { Log.w(TAG, "clipboard sync apply image failed", it) }
         }
     }

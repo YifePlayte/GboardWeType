@@ -22,6 +22,7 @@ object ClipboardMedia {
     const val MAX_IMAGE_BYTES = 20 * 1024 * 1024
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 60_000
+    private const val MAX_REDIRECTS = 3
 
     data class ImageKind(val mime: String, val extension: String)
     data class EncryptedImage(val data: ByteArray, val md5: String, val keyBase64: String)
@@ -107,52 +108,81 @@ object ClipboardMedia {
         return null
     }
 
-    fun put(url: String, data: ByteArray) {
-        require(url.startsWith("http://") || url.startsWith("https://")) {
-            "invalid upload URL"
+    private fun requireHttps(url: String) {
+        val parsed = URL(url)
+        require(parsed.protocol.equals("https", ignoreCase = true)) {
+            "only https clipboard URLs are allowed"
         }
-        val conn = URL(url).openConnection() as HttpURLConnection
-        try {
-            conn.connectTimeout = CONNECT_TIMEOUT_MS
-            conn.readTimeout = READ_TIMEOUT_MS
-            conn.useCaches = false
-            conn.requestMethod = "PUT"
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/octet-stream")
-            conn.setFixedLengthStreamingMode(data.size)
-            conn.outputStream.use { it.write(data) }
-            val code = conn.responseCode
-            if (code !in 200..299) throw IOException("COS upload HTTP $code")
-        } finally {
-            conn.disconnect()
+        require(!parsed.host.isNullOrBlank()) { "invalid clipboard URL" }
+    }
+
+    fun put(url: String, data: ByteArray) {
+        var currentUrl = url
+        var redirects = 0
+        while (true) {
+            requireHttps(currentUrl)
+            val conn = URL(currentUrl).openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = CONNECT_TIMEOUT_MS
+                conn.readTimeout = READ_TIMEOUT_MS
+                conn.useCaches = false
+                conn.instanceFollowRedirects = false
+                conn.requestMethod = "PUT"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/octet-stream")
+                conn.setFixedLengthStreamingMode(data.size)
+                conn.outputStream.use { it.write(data) }
+                val code = conn.responseCode
+                if (code == 307 || code == 308) {
+                    val location = conn.getHeaderField("Location")
+                        ?: throw IOException("COS upload redirect without Location")
+                    if (++redirects > MAX_REDIRECTS) throw IOException("COS upload too many redirects")
+                    currentUrl = URL(URL(currentUrl), location).toString()
+                    continue
+                }
+                if (code !in 200..299) throw IOException("COS upload HTTP $code")
+                return
+            } finally {
+                conn.disconnect()
+            }
         }
     }
 
     fun get(url: String, maxBytes: Int): ByteArray {
-        require(url.startsWith("http://") || url.startsWith("https://")) {
-            "invalid download URL"
-        }
-        val conn = URL(url).openConnection() as HttpURLConnection
-        try {
-            conn.connectTimeout = CONNECT_TIMEOUT_MS
-            conn.readTimeout = READ_TIMEOUT_MS
-            conn.useCaches = false
-            conn.requestMethod = "GET"
-            val code = conn.responseCode
-            if (code !in 200..299) throw IOException("COS download HTTP $code")
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(16 * 1024)
-            conn.inputStream.use { input ->
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    if (out.size() + n > maxBytes) throw IOException("COS download too large")
-                    out.write(buffer, 0, n)
+        var currentUrl = url
+        var redirects = 0
+        while (true) {
+            requireHttps(currentUrl)
+            val conn = URL(currentUrl).openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = CONNECT_TIMEOUT_MS
+                conn.readTimeout = READ_TIMEOUT_MS
+                conn.useCaches = false
+                conn.instanceFollowRedirects = false
+                conn.requestMethod = "GET"
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location")
+                        ?: throw IOException("COS download redirect without Location")
+                    if (++redirects > MAX_REDIRECTS) throw IOException("COS download too many redirects")
+                    currentUrl = URL(URL(currentUrl), location).toString()
+                    continue
                 }
+                if (code !in 200..299) throw IOException("COS download HTTP $code")
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                conn.inputStream.use { input ->
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        if (out.size() + n > maxBytes) throw IOException("COS download too large")
+                        out.write(buffer, 0, n)
+                    }
+                }
+                return out.toByteArray()
+            } finally {
+                conn.disconnect()
             }
-            return out.toByteArray()
-        } finally {
-            conn.disconnect()
         }
     }
 }

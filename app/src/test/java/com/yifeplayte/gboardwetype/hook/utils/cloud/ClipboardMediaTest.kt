@@ -4,6 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,6 +38,16 @@ class ClipboardMediaTest {
         val webp = "RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray()
         assertEquals(ClipboardMedia.ImageKind("image/webp", "webp"), ClipboardMedia.sniffImage(webp))
         assertNull(ClipboardMedia.sniffImage("hello".toByteArray()))
+    }
+
+    @Test
+    fun rejectsInsecureCosUrls() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ClipboardMedia.get("http://example.com/file", 1024)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ClipboardMedia.put("http://example.com/upload", byteArrayOf(1))
+        }
     }
 
     @Test
