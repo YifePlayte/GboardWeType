@@ -66,8 +66,11 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 - `EngineBridge` 使用一次性 requestId + token 的显式广播请求/回复，
   支持 `sync_status`、`hotwords_*`、`group_sync`。
 - 首页状态、Hook 降级、自动学习与同步详情由 `WeTypeKernel` / `EngineDaemon`
-  提供；Hook 安装失败名称通过 `syncStatus()` 的 `hookFailures` 字段展示在
-  「自动学习」页，同时在 logcat 输出 `WeType kernel degraded`。
+  提供；Hook 安装失败与引擎错误写入 guest `runtime-status.json`，首页状态卡显示
+  降级提示，「自动学习」页同时展示 `hookFailures`/`lastError`，logcat 输出
+  `WeType kernel degraded`。模块 UI 的 root 命令统一走 `Terminal.exec()` 的
+  toybox `timeout` 包装，导入/清除在后台线程执行；清除导入会立即删除 guest
+  引擎目录与相关 prefs。
 
 ## 构建与验证
 
