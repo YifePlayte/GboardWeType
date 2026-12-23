@@ -1,5 +1,6 @@
 package com.yifeplayte.gboardwetype.utils
 
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -68,6 +69,9 @@ object DeviceGroupSync {
     @Volatile
     private var deviceName: String = ""
 
+    @Volatile
+    private var lastPollError: String = ""
+
     fun configure(identity: String, name: String) {
         if (identity.isNotBlank()) identityJson = identity
         if (name.isNotBlank()) deviceName = name
@@ -103,6 +107,7 @@ object DeviceGroupSync {
         clear()
         scope.launch {
             runCatching { WeChatPairing.releaseMatchCode(identityJson, deviceName, code.code, bindId) }
+                .onFailure { Log.w("GboardWeType", "release match code failed", it) }
         }
     }
 
@@ -132,7 +137,7 @@ object DeviceGroupSync {
         scope.launch {
             runCatching {
                 WeChatPairing.releaseMatchCode(identityJson, deviceName, code.code, status.bindId)
-            }
+            }.onFailure { Log.w("GboardWeType", "release match code failed", it) }
         }
     }
 
@@ -143,6 +148,7 @@ object DeviceGroupSync {
         remainingSeconds = 0
         reconfirm = null
         handledBindId = ""
+        lastPollError = ""
     }
 
     private fun startPolling() {
@@ -157,11 +163,21 @@ object DeviceGroupSync {
                     return@launch
                 }
                 if (elapsed % POLL_INTERVAL_MILLIS == 0L) {
-                    val status = withContext(Dispatchers.IO) {
+                    val result = withContext(Dispatchers.IO) {
                         runCatching {
                             WeChatPairing.matchCodeStatus(identityJson, deviceName, code.code)
-                        }.getOrNull()
+                        }
                     }
+                    result.onFailure { error ->
+                        val message = error.message.orEmpty().ifBlank {
+                            error.javaClass.simpleName
+                        }
+                        if (message != lastPollError) {
+                            lastPollError = message
+                            Log.w("GboardWeType", "match code poll failed: $message", error)
+                        }
+                    }.onSuccess { lastPollError = "" }
+                    val status = result.getOrNull()
                     when {
                         status == null -> Unit
                         // 2 = the code is gone on the server side.
@@ -185,6 +201,9 @@ object DeviceGroupSync {
                                             status.bindId,
                                         )
                                     }
+                                }
+                                result.onFailure {
+                                    Log.w("GboardWeType", "match code auto-confirm failed", it)
                                 }
                                 if (result.isSuccess) {
                                     clear()

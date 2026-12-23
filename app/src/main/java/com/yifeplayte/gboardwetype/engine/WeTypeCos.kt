@@ -4,6 +4,7 @@ import android.util.Log
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
 
 /**
  * Performs the engine's COS transfers in-process.
@@ -21,6 +22,9 @@ object WeTypeCos {
 
     @Volatile
     private var daemon: EngineDaemon? = null
+    private val executor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "GboardWeTypeCos").apply { isDaemon = true }
+    }
 
     fun bind(engine: EngineDaemon) {
         daemon = engine
@@ -29,7 +33,7 @@ object WeTypeCos {
     /** Called from native (NativeEngine.cosTransfer) when the engine needs a transfer. */
     @JvmStatic
     fun transfer(url: String, path: String, upload: Boolean, job: Int) {
-        Thread({ run(url, path, upload, job) }, "GboardWeTypeCos").apply { isDaemon = true }.start()
+        executor.execute { run(url, path, upload, job) }
     }
 
     private fun run(url: String, path: String, upload: Boolean, job: Int) {

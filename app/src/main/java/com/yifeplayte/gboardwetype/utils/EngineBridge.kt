@@ -11,6 +11,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.IOException
+import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -40,17 +41,20 @@ object EngineProtocol {
 
 object EngineBridge {
     private const val TIMEOUT_MILLIS = 10_000L
+    private val secureRandom = SecureRandom()
 
     private fun hostPackage(): String =
         App.mService?.runningTargets?.firstOrNull()?.processName?.substringBefore(':')
             ?.takeIf { it.isNotBlank() }
             ?: EngineProtocol.HOST_PACKAGE
 
+    @Synchronized
     fun ensureToken(): String {
         val prefs = mSP ?: return ""
         val existing = prefs.getString(EngineProtocol.TOKEN_KEY, "").orEmpty()
         if (existing.isNotBlank()) return existing
-        val token = (1..16).map { "0123456789abcdef".random() }.joinToString("")
+        val bytes = ByteArray(16).also(secureRandom::nextBytes)
+        val token = bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
         prefs.put(EngineProtocol.TOKEN_KEY, token)
         return token
     }

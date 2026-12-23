@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -25,6 +26,9 @@ import com.yifeplayte.gboardwetype.engine.EngineApkMeta
 import com.yifeplayte.gboardwetype.engine.EngineImport
 import com.yifeplayte.gboardwetype.engine.EngineSpecs
 import com.yifeplayte.gboardwetype.activity.ui.rememberServiceReady
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -38,18 +42,22 @@ fun EnginePage(
     onImportedChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val serviceReady = rememberServiceReady()
     var meta by remember { mutableStateOf<EngineApkMeta?>(EngineImport.readMeta(context)) }
     var busy by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || busy) return@rememberLauncherForActivityResult
         busy = true
+        clearing = false
         message = null
         Thread {
             val result = EngineImport.importFromUri(context, uri)
             Handler(Looper.getMainLooper()).post {
                 busy = false
+                clearing = false
                 result.onSuccess {
                     meta = it
                     onImportedChanged(true)
@@ -129,7 +137,13 @@ fun EnginePage(
                         .padding(horizontal = 12.dp)
                         .padding(bottom = 12.dp)
                 ) {
-                    val busyText = if (busy) stringResource(R.string.engine_importing) else ""
+                    val busyText = if (busy) {
+                        stringResource(
+                            if (clearing) R.string.engine_clearing else R.string.engine_importing
+                        )
+                    } else {
+                        ""
+                    }
                     ArrowPreference(
                         title = stringResource(
                             if (meta != null) R.string.engine_replace_action
@@ -146,11 +160,27 @@ fun EnginePage(
                             title = stringResource(R.string.engine_clear_action),
                             enabled = serviceReady,
                             onClick = {
-                                if (serviceReady) {
-                                    EngineImport.clear(context)
-                                    meta = null
-                                    onImportedChanged(false)
+                                if (serviceReady && !busy) {
+                                    busy = true
+                                    clearing = true
                                     message = null
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            runCatching { EngineImport.clear(context) }
+                                        }
+                                        busy = false
+                                        clearing = false
+                                        result.onSuccess {
+                                            meta = null
+                                            onImportedChanged(false)
+                                            message = null
+                                        }.onFailure {
+                                            message = context.getString(
+                                                R.string.engine_import_failed,
+                                                it.message ?: it.javaClass.simpleName,
+                                            )
+                                        }
+                                    }
                                 }
                             },
                         )
