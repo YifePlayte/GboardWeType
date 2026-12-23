@@ -179,10 +179,28 @@ object EngineImport {
             runCatching { JSONObject(it).optString("importId") }.getOrNull()
         }
         if (guestMarker == expected && guestImportId == importId) return false
+        val actualSha = runCatching { sha256Of(apk) }.getOrNull()
+        if (!actualSha.equals(meta.sha256, ignoreCase = true)) {
+            Log.w("GboardWeType", "imported engine APK hash mismatch; re-import required")
+            return false
+        }
         pushToGboardGuest(context, apk, metaJson)
         mSP.put(EngineGuest.PREF_IMPORTED, true)
         HostRestart.restartGboard()
         return true
+    }
+
+    private fun sha256Of(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(1 shl 20)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun readGuestText(name: String): String? = runCatching {

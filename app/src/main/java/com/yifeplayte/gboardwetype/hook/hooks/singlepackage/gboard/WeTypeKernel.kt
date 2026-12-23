@@ -79,6 +79,7 @@ object WeTypeKernel : BaseHook() {
     private const val SNAPSHOT_TOKEN_KEY = EngineProtocol.TOKEN_KEY
     private const val MODULE_PACKAGE = "com.yifeplayte.gboardwetype"
     private val PUSH_RETRY_DELAYS = longArrayOf(5_000L, 15_000L, 30_000L)
+    private const val PUSH_RETRY_MAX_DELAY_MS = 60_000L
     private const val MIN_INPUT_LENGTH = 1
     private const val MAX_CONTEXT_CHARS = 2000
     private const val ENGINE_RETRY_MILLIS = 30_000L
@@ -390,12 +391,14 @@ object WeTypeKernel : BaseHook() {
         }.onFailure { Log.w("WeType push init failed", it) }
             .getOrDefault(false)
         Log.i("WeType push -> $ready")
-        if (ready || attempt >= PUSH_RETRY_DELAYS.size) return
-        val delay = PUSH_RETRY_DELAYS[attempt]
+        if (ready) return
+        val delay = PUSH_RETRY_DELAYS.getOrElse(attempt) { PUSH_RETRY_MAX_DELAY_MS }
         Log.i("WeType push retry in ${delay}ms attempt=${attempt + 1}")
         mainHandler.postDelayed({
             if (!XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)) return@postDelayed
-            pushExecutor.execute { initPushWithRetry(context, baseDir, identityJson, attempt + 1) }
+            pushExecutor.execute {
+                initPushWithRetry(context, baseDir, identityJson, attempt + 1)
+            }
         }, delay)
     }
 
