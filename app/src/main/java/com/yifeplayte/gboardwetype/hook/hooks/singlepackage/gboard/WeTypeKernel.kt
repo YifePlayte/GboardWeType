@@ -605,7 +605,9 @@ object WeTypeKernel : BaseHook() {
                 runCatching { daemon.ensureStarted() }
                 val liveIdentity = daemon.currentIdentityJson().ifBlank { identityJson }
                 if (liveIdentity.isNotBlank()) {
-                    initPushWithRetry(context, baseDir, liveIdentity)
+                    // Keep wetap init/retry off the engine startup executor so
+                    // engine login and group sync are not blocked by its 5s latch.
+                    pushExecutor.execute { initPushWithRetry(context, baseDir, liveIdentity) }
                 }
                 runCatching {
                     Log.i("WeType engine net -> ${daemon.networkLogin()}")
