@@ -424,7 +424,7 @@ object WeTypeKernel : BaseHook() {
             DexKitCache.clearCache(context)
             ClipboardSync.clear(context)
             WeTypePush.stop()
-            Log.i("WeType kernel skipped: engine not imported (guest + cache cleaned)")
+            Log.lsposed("WeType kernel skipped: engine not imported (guest + cache cleaned)")
             return
         }
         val baseDir = context.getDir(EngineGuest.DIR_NAME, Context.MODE_PRIVATE)
@@ -432,14 +432,14 @@ object WeTypeKernel : BaseHook() {
         if (!EngineGuest.isImported(meta)) {
             ClipboardSync.clear(context)
             WeTypePush.stop()
-            Log.i("WeType kernel skipped: engine not imported")
+            Log.lsposed("WeType kernel skipped: engine not imported")
             return
         }
         Log.i("WeType kernel init Gboard version=${hostVersion(context)}")
         val refsResult = runCatching {
             DexKitCache.open(context, context.applicationInfo.sourceDir)
         }
-        refsResult.onFailure { Log.e("WeType kernel init failed", it) }
+        refsResult.onFailure { Log.lsposedError("WeType kernel init failed", it) }
         val refs = refsResult.getOrNull()
         if (refs == null) {
             writeRuntimeStatus(
@@ -452,7 +452,7 @@ object WeTypeKernel : BaseHook() {
         this.refs = refs
         val moduleApk = ModuleApk.locate()
         if (moduleApk == null) {
-            Log.e("Cannot locate the module APK in Gboard")
+            Log.lsposedError("Cannot locate the module APK in Gboard")
         } else {
             // Dedicated app-private dir: does not overlap Gboard's own files.
             val baseDir = context.getDir("wetype_engine_guest", Context.MODE_PRIVATE)
@@ -1085,9 +1085,9 @@ object WeTypeKernel : BaseHook() {
         }.onFailure { hookFailure("input lifecycle", it) }
 
         weTypeEngine?.setHookFailures(hookFailures)
-        Log.i("WeType kernel ready")
+        Log.lsposed("WeType kernel ready")
         if (hookFailures.isNotEmpty()) {
-            Log.w("WeType kernel degraded: failed hooks=${hookFailures.joinToString(",")}")
+            Log.lsposedWarn("WeType kernel degraded: failed hooks=${hookFailures.joinToString(",")}")
         }
     }
 

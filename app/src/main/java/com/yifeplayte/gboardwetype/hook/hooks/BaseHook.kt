@@ -14,9 +14,9 @@ abstract class BaseHook {
         if (isEnabled) runCatching {
             hook()
             isInit = true
-            Log.i("Inited hook: ${this.javaClass.simpleName}")
+            Log.lsposed("Inited hook: ${this.javaClass.simpleName}")
         }.onFailure {
-            Log.e("Failed init hook: ${this.javaClass.simpleName}", it)
+            Log.lsposedError("Failed init hook: ${this.javaClass.simpleName}", it)
         }
     }
 }
