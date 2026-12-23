@@ -1,0 +1,187 @@
+package com.yifeplayte.gboardwetype.engine
+
+import android.os.Build
+import android.util.Log
+import com.tencent.wetap.business.BusinessBaseMsg
+import com.tencent.wetap.business.BusinessInitInfo
+import com.tencent.wetap.business.SocketReadyResult
+import com.tencent.wetap.business.WetapBusinessApi
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * Official wetap long connection used for device-group push notifications.
+ *
+ * Mirrors the official `:hld` process `ImeBusinessMgr`: initialize the wetap
+ * business SDK with the unified 4.0.2 identity, then start the receive-notify
+ * WebSocket. Notifications are forwarded to [onNotify] (eventType 4/7 are
+ * clipboard push / clipboard refresh, 2/5/6/8/9/10 are group changes) and WS
+ * connection changes to [onConnection].
+ *
+ * The engine's `libime_net.so` login still runs separately (as in the official
+ * `:hld` process); this object only operates the wetap business layer.
+ */
+object WeTypePush {
+    private const val TAG = "GboardWeType"
+
+    @Volatile
+    private var started = false
+    @Volatile
+    private var notifyHandler: ((Int, ByteArray?) -> Unit)? = null
+    @Volatile
+    private var connectionHandler: ((Boolean) -> Unit)? = null
+    @Volatile
+    private var initLatch: CountDownLatch? = null
+    @Volatile
+    private var initCode = -1
+
+    private var listener: WetapBusinessApi.NetworkTaskListener? = null
+
+    @Synchronized
+    fun initialize(
+        libDir: File,
+        workDir: File,
+        identityJson: String,
+        onNotify: (Int, ByteArray?) -> Unit,
+        onConnection: (Boolean) -> Unit,
+    ): Boolean {
+        notifyHandler = onNotify
+        connectionHandler = onConnection
+        if (started) return true
+        val identity = runCatching { JSONObject(identityJson) }.getOrNull() ?: return false
+        val uin = identity.optLong("uin")
+        val deviceCode = identity.optString("device_code")
+        if (uin == 0L || deviceCode.isBlank()) {
+            Log.w(TAG, "wetap init skipped: identity incomplete")
+            return false
+        }
+        return try {
+            // Must be set before WetapBusinessApi's static loader touches it.
+            WetapLibs.directory = libDir.absolutePath
+            val wetapWork = File(workDir, "b").apply { mkdirs() }
+            val base = BusinessBaseMsg().apply {
+                systemVersion = Build.VERSION.SDK_INT.toString()
+                platform = 1
+                appVer = WeTypeProtocol.APP_VER
+                this.device = deviceInfo()
+                channelId = ""
+                this.deviceCode = deviceCode
+                packageType = WeTypeProtocol.PACKAGE_TYPE
+            }
+            val info = BusinessInitInfo().apply {
+                platformBaseMsg = base
+                scene = WeTypeProtocol.SCENE_KEYBOARD
+                this.uin = uin.toString()
+                uniqueId = ""
+                this.workDir = wetapWork.absolutePath
+                logLevel = 1
+                useDebugNet = false
+                needGetUin = false
+            }
+            val latch = CountDownLatch(1)
+            initCode = -1
+            initLatch = latch
+            val callback = createListener()
+            listener = callback
+            WetapBusinessApi.getInstance().setNetworkTaskListener(callback)
+            WetapBusinessApi.initialize(info)
+            WetapBusinessApi.net_set_socket_ready_callback(true)
+            val finished = latch.await(5, TimeUnit.SECONDS)
+            initLatch = null
+            val code = initCode
+            Log.i(TAG, "wetap init finished=$finished code=$code uin=$uin")
+            if (!finished || code != 0) {
+                resetListener()
+                return false
+            }
+            val receive = runCatching { WetapBusinessApi.net_start_receive_notify() }
+                .getOrDefault(false)
+            Log.i(TAG, "wetap receive_notify=$receive")
+            if (receive) started = true else resetListener()
+            receive
+        } catch (t: Throwable) {
+            Log.w(TAG, "wetap init failed: ${t.javaClass.simpleName}: ${t.message}", t)
+            resetListener()
+            false
+        }
+    }
+
+    /** Stops the push channel; called when the imported engine is cleared. */
+    @Synchronized
+    fun stop() {
+        val wasStarted = started
+        val hadListener = listener != null
+        if (wasStarted) {
+            runCatching { WetapBusinessApi.net_stop_receive_notify() }
+                .onFailure { Log.w(TAG, "wetap stop failed", it) }
+        }
+        started = false
+        notifyHandler = null
+        connectionHandler = null
+        initLatch = null
+        initCode = -1
+        // Avoid touching WetapBusinessApi when it was never initialized: its
+        // static loader needs the engine libraries from the imported APK.
+        if (hadListener) resetListener()
+    }
+
+    private fun resetListener() {
+        listener = null
+        runCatching { WetapBusinessApi.getInstance().setNetworkTaskListener(null) }
+    }
+
+    private fun createListener(): WetapBusinessApi.NetworkTaskListener =
+        object : WetapBusinessApi.NetworkTaskListener {
+            override fun onInitEnd(code: Int, changed: Boolean, uin: Long) {
+                Log.i(TAG, "wetap init end code=$code changed=$changed uin=$uin")
+                initCode = code
+                initLatch?.countDown()
+            }
+
+            override fun onTaskEnd(
+                code: Int,
+                subCode: Int,
+                request: ByteArray?,
+                response: ByteArray?,
+                host: String?,
+                path: String?,
+            ) {
+                if (code != 0) {
+                    Log.i(TAG, "wetap task end code=$code sub=$subCode host=$host path=$path")
+                }
+            }
+
+            override fun onReceiveNotify(type: Int, data: ByteArray?) {
+                runCatching { notifyHandler?.invoke(type, data) }
+                    .onFailure { Log.w(TAG, "wetap notify $type failed", it) }
+            }
+
+            override fun onGetServerTimeStampEnd(timestamp: Long) = Unit
+
+            override fun onSwitchServerEnd(ok: Boolean) = Unit
+
+            override fun onWsConnectionStatusUpdate(connected: Boolean) {
+                Log.i(TAG, "wetap ws connected=$connected")
+                runCatching { connectionHandler?.invoke(connected) }
+                    .onFailure { Log.w(TAG, "wetap ws callback failed", it) }
+            }
+
+            override fun onUploadLogCallBack() = Unit
+
+            override fun onReportDBBrokenCheckTriggered() = Unit
+
+            override fun onSocketReady(scene: Int, url: String?): SocketReadyResult =
+                SocketReadyResult("", 0)
+        }
+
+    /** `MANUFACTURER;BRAND;DEVICE;MODEL;sdk N;PHONE`, matching the official app. */
+    private fun deviceInfo(): String = buildString {
+        append(Build.MANUFACTURER).append(';')
+        append(Build.BRAND).append(';')
+        append(Build.DEVICE).append(';')
+        append(Build.MODEL).append(";sdk ")
+        append(Build.VERSION.SDK_INT).append(";PHONE")
+    }
+}

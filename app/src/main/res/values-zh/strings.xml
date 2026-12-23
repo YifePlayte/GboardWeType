@@ -1,0 +1,281 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="module_status_active">已激活</string>
+    <string name="module_status_active_desc">GboardWeType 正在工作</string>
+    <string name="module_status_no_engine">未导入微信输入法</string>
+    <string name="module_status_no_engine_desc">请先在下方「微信输入法引擎」导入官方 APK 后使用</string>
+    <string name="module_status_inactive">未激活</string>
+    <string name="module_status_inactive_desc">请在 LSPosed 中启用模块</string>
+    <string name="restart">重启</string>
+    <string name="restart_scope_tips">确定要重启此分区的应用吗？\n%1$s</string>
+    <string name="warning">警告</string>
+    <string name="cancel">取消</string>
+    <string name="done">确定</string>
+    <string name="finished">完成</string>
+    <string name="gboard">Gboard</string>
+    <string name="enable_cloud_pinyin">云拼音</string>
+    <string name="enable_cloud_pinyin_summary">从所选云服务异步获取候选；先显示 Gboard 原生候选，结果返回后自动刷新。</string>
+    <string name="wechat_identity">设备关联</string>
+    <string name="wechat_identity_summary">在「关联设备」页面输入另一台设备的六位匹配码，关联后个人词库和常用语会跨设备同步。</string>
+    <string name="wechat_identity_imported">已关联</string>
+    <string name="wechat_pair_done">已与 %1$s 配对</string>
+    <string name="load_failed">加载失败</string>
+    <string name="pull_to_refresh_retry">下拉刷新重试</string>
+    <string name="device_group_not_linked">尚未关联设备</string>
+    <string name="device_group_unknown_device">未知设备</string>
+    <string name="device_group_platform_unknown">未知平台</string>
+    <string name="device_group_match_code_remaining">剩余 %1$s</string>
+    <string name="device_group_match_code_reconfirm">「%1$s」请求加入，需要你确认</string>
+    <string name="device_group_match_code_accept">确认加入</string>
+    <string name="device_group_match_code_reject">拒绝</string>
+    <string name="device_group_match_code_cancel">取消匹配码</string>
+    <string name="wechat_pair_failed">配对失败</string>
+    <string name="enable_wetype_kernel">微信输入法拼音内核</string>
+    <string name="enable_wetype_kernel_summary">用微信输入法引擎替换 Gboard 的中文候选，26 键和 9 键都适用。</string>
+    <string name="enable_engine_log">引擎日志</string>
+    <string name="enable_engine_log_summary">将引擎日志输出到 logcat（标签 GboardWeTypeEngine）。默认关闭，重启 Gboard 后生效。</string>
+    <string name="plus_settings_title">拼写 Plus</string>
+    <string name="plus_settings_summary">拼写 Plus · 高效输入</string>
+    <string name="plus_master">拼写 Plus · 高效输入</string>
+    <string name="plus_master_summary">开启后使用云端候选与纠错；关闭后仅使用本地引擎。</string>
+    <string name="plus_smart_spelling">智能拼写</string>
+    <string name="plus_smart_spelling_summary">精准匹配候选词，提高输入效率</string>
+    <string name="plus_spelling_correct">拼写检查</string>
+    <string name="plus_spelling_correct_summary">自动纠正拼音输入中的错别字</string>
+    <string name="plus_emoji">Emoji</string>
+    <string name="plus_emoji_summary">显示 Emoji 候选</string>
+    <string name="plus_kaomoji">颜文字</string>
+    <string name="plus_kaomoji_summary">显示颜文字候选</string>
+    <string name="plus_sticker_recommend">表情包</string>
+    <string name="plus_sticker_recommend_summary">当前模块暂不支持</string>
+    <string name="plus_quick_send">小程序</string>
+    <string name="plus_quick_send_summary">当前模块暂不支持</string>
+    <string name="plus_rewrite">灵动表达</string>
+    <string name="plus_rewrite_summary">AI 功能，暂不支持</string>
+    <string name="plus_ask_ai">问 AI</string>
+    <string name="plus_ask_ai_summary">AI 功能，暂不支持</string>
+    <string name="plus_text_polish">文字整理</string>
+    <string name="plus_text_polish_summary">AI 功能，暂不支持</string>
+    <string name="plus_text_poster">排版成图</string>
+    <string name="plus_text_poster_summary">AI 功能，暂不支持</string>
+    <string name="engine_apk_title">微信输入法引擎</string>
+    <string name="engine_apk_summary">导入官方微信输入法 APK 后运行</string>
+    <string name="engine_page_title">微信输入法引擎</string>
+    <string name="engine_status_title">引擎文件</string>
+    <string name="engine_status_installed">已导入 %1$s</string>
+    <string name="engine_status_missing">未导入官方 APK</string>
+    <string name="engine_import_action">选择官方微信输入法 APK</string>
+    <string name="engine_replace_action">替换已导入的 APK</string>
+    <string name="engine_clear_action">清除已导入的 APK</string>
+    <string name="engine_required_version">需要官方微信输入法 %1$s（版本号 %2$d）</string>
+    <string name="engine_required_hash">SHA-256：%1$s</string>
+    <string name="engine_restart_tip">导入或替换后需重启 Gboard 生效</string>
+    <string name="engine_import_success">导入成功：%1$s</string>
+    <string name="engine_import_failed">导入失败：%1$s</string>
+    <string name="engine_import_unreadable">无法读取所选文件</string>
+    <string name="engine_import_unsupported">不是受支持的微信输入法 APK</string>
+    <string name="engine_import_write_failed">无法写入 Gboard 引擎目录：%1$s</string>
+    <string name="engine_importing">正在校验并复制 APK…</string>
+    <string name="aux_input_title">辅助输入</string>
+    <string name="aux_input_summary">双击空格句号、模糊拼音、英文自动改正与输入后联想</string>
+    <string name="aux_double_space">双击空格输入句号</string>
+    <string name="aux_double_space_summary">连续按两次空格输入「。」</string>
+    <string name="aux_fuzzy_pinyin">模糊拼音</string>
+    <string name="aux_fuzzy_pinyin_summary">z = zh · c = ch · s = sh</string>
+    <string name="aux_english_autocorrect">英文键盘 - 单词自动改正</string>
+    <string name="aux_english_autocorrect_summary">自动改正英文单词拼写</string>
+    <string name="aux_association">输入后联想</string>
+    <string name="aux_association_summary">提交候选后显示下一词联想</string>
+    <string name="fuzzy_pinyin_title">模糊拼音</string>
+    <string name="fuzzy_pinyin_master">模糊拼音</string>
+    <string name="fuzzy_pinyin_master_summary">开启后使用下方选中的模糊音规则</string>
+    <string name="fuzzy_pinyin_z_zh">z = zh</string>
+    <string name="fuzzy_pinyin_c_ch">c = ch</string>
+    <string name="fuzzy_pinyin_s_sh">s = sh</string>
+    <string name="fuzzy_pinyin_g_k">g = k</string>
+    <string name="fuzzy_pinyin_h_f">h = f</string>
+    <string name="fuzzy_pinyin_n_l">n = l</string>
+    <string name="fuzzy_pinyin_r_l">r = l</string>
+    <string name="fuzzy_pinyin_an_ang">an = ang</string>
+    <string name="fuzzy_pinyin_en_eng">en = eng</string>
+    <string name="fuzzy_pinyin_in_ing">in = ing</string>
+    <string name="fuzzy_pinyin_an_ai">an = ai</string>
+    <string name="fuzzy_pinyin_eng_ong">eng = ong</string>
+    <string name="fuzzy_pinyin_ian_iang">ian = iang</string>
+    <string name="fuzzy_pinyin_on_ong">on = ong</string>
+    <string name="fuzzy_pinyin_uan_uang">uan = uang</string>
+    <string name="fuzzy_pinyin_un_ong">un = ong</string>
+    <string name="fuzzy_pinyin_un_iong">un = iong</string>
+    <string name="fuzzy_pinyin_hui_fei">hui = fei</string>
+    <string name="fuzzy_pinyin_huang_wang">huang = wang</string>
+    <string name="test_input">测试输入</string>
+    <string name="test_input_placeholder">点这里输入拼音</string>
+    <string name="refresh_pull">下拉刷新</string>
+    <string name="refresh_release">松开刷新</string>
+    <string name="refresh_refreshing">正在刷新…</string>
+    <string name="refresh_done">已刷新</string>
+    <string name="back">返回</string>
+    <string name="device_group_page_title">关联设备</string>
+    <string name="device_group_my_devices">我的设备</string>
+    <string name="device_group_self">本机</string>
+    <string name="device_group_kicked_title">当前设备已不在设备组中</string>
+    <string name="device_group_kicked_summary">可能已被其他设备移出，或尚未加入设备组。输入另一台设备的匹配码即可重新关联。</string>
+    <string name="device_group_edit_device">修改设备名称</string>
+    <string name="device_group_edit_device_hint">请输入设备名称</string>
+    <string name="device_group_edit_failed">修改失败 · 请检查网络后重试</string>
+    <string name="device_group_unbind_title">解除设备</string>
+    <string name="device_group_unbind_summary">解除设备后，将无法在 %1$s
+使用跨设备粘贴和同步</string>
+    <string name="device_group_unbind_confirm">解除</string>
+    <string name="device_group_unbind_failed">解除失败，请检查网络后重试</string>
+    <string name="device_group_match_code_title">本机匹配码</string>
+    <string name="device_group_match_code_show">查看匹配码</string>
+    <string name="device_group_match_code_validity">匹配码 5 分钟内有效</string>
+    <string name="device_group_match_code_loading">匹配码获取中…</string>
+    <string name="device_group_match_code_desc">请在你的另一台设备中进入「微信输入法设置 → 跨设备 → 关联设备」输入上方匹配码进行关联</string>
+    <string name="device_group_link_new">输入匹配码关联新设备</string>
+    <string name="device_group_link_title">关联设备</string>
+    <string name="device_group_link_hint">请输入另一台手机或电脑的匹配码</string>
+    <string name="device_group_link_desc">请在你的另一台设备中进入「微信输入法设置 → 跨设备页面」查看匹配码</string>
+    <string name="device_group_link_start">关联</string>
+    <string name="device_group_link_running">关联中…</string>
+    <string name="device_group_match_code_self_error">你输入的是当前设备的匹配码
+请在你需要关联的设备上查看匹配码</string>
+    <string name="common_phrases_title">常用语</string>
+    <string name="common_phrases_add_title">添加常用语</string>
+    <string name="common_phrases_edit_title">编辑常用语</string>
+    <string name="common_phrases_intro">经常输入的内容可以添加至常用语
+输入前3个字或其拼音首字母即可快速发送</string>
+    <string name="common_phrases_quick_hint">输入前3个字或其拼音首字母即可快速发送</string>
+    <string name="common_phrases_content_label">常用内容</string>
+    <string name="common_phrases_content_placeholder">输入常用内容</string>
+    <string name="common_phrases_code_label">输入码</string>
+    <string name="common_phrases_code_placeholder">可自定义中文或英文输入码</string>
+    <string name="common_phrases_code_auto_hint">默认输入码为前3个字或其拼音首字母</string>
+    <string name="common_phrases_empty">暂无常用语</string>
+    <string name="common_phrases_add">添加常用语</string>
+    <string name="common_phrases_edit">编辑</string>
+    <string name="common_phrases_delete">删除</string>
+    <string name="common_phrases_delete_title">删除常用语</string>
+    <string name="common_phrases_delete_summary">确定删除「%1$s」吗？</string>
+    <string name="common_phrases_top">置顶</string>
+    <string name="common_phrases_untop">取消置顶</string>
+    <string name="common_phrases_image">[图片]</string>
+    <string name="common_phrases_error_empty">常用语不能为空</string>
+    <string name="common_phrases_error_duplicate">已存在相同的常用语</string>
+    <string name="common_phrases_error_code_short">自定义输入码不能少于 2 个字母</string>
+    <string name="common_phrases_error_limit">最多只能添加%1$d条常用语</string>
+    <string name="common_phrases_error_length">常用语内容超过字数限制</string>
+    <string name="common_phrases_save_failed">保存失败，请重试</string>
+    <string name="common_phrases_top_failed">置顶失败，请重试</string>
+    <string name="common_phrases_untop_failed">取消置顶失败，请重试</string>
+    <string name="common_phrases_delete_failed">删除失败，请重试</string>
+    <string name="common_phrases_offline">Gboard 引擎未运行，无法读取常用语</string>
+    <string name="common_phrases_save">保存</string>
+    <string name="personal_dict_count">%1$d / %2$d</string>
+    <string name="personal_dict_title">语音个人词典</string>
+    <string name="personal_dict_intro">自动记录你纠正过的词，也可手动添加。
+这些词只用于改善你的语音识别，不作其他用途。</string>
+    <string name="personal_dict_add">新增词条</string>
+    <string name="personal_dict_add_title">添加到词典</string>
+    <string name="personal_dict_edit_title">编辑词语</string>
+    <string name="personal_dict_placeholder">请输入词语</string>
+    <string name="personal_dict_edit">编辑</string>
+    <string name="personal_dict_delete">删除</string>
+    <string name="personal_dict_delete_title">删除该词</string>
+    <string name="personal_dict_delete_desc">删除「%1$s」后，语音输入将不再优先匹配该词。</string>
+    <string name="personal_dict_source_manual">手动</string>
+    <string name="personal_dict_source_auto">自动</string>
+    <string name="personal_dict_empty_title">记住你的用词 · 让语音识别更准</string>
+    <string name="personal_dict_error_empty">请输入词语</string>
+    <string name="personal_dict_error_exists">该词已存在</string>
+    <string name="personal_dict_error_length">输入字数超过限制</string>
+    <string name="personal_dict_error_limit">已达%1$d词上限</string>
+    <string name="personal_dict_add_failed">添加失败，请重试</string>
+    <string name="personal_dict_update_failed">修改失败，请重试</string>
+    <string name="personal_dict_delete_failed">删除失败，请重试</string>
+    <string name="personal_dict_save">保存</string>
+    <string name="sync_status_title">自动学习</string>
+    <string name="sync_status_summary">只读查看自动学习的词库</string>
+    <string name="sync_status_intro">微信输入法引擎会根据输入和选择的候选词自动学习新词。本页只读取本地数据，不会修改词库，也不会触发同步。</string>
+    <string name="sync_status_mechanism_section">同步机制</string>
+    <string name="sync_status_mechanism_text">自动学习的词库随设备组同步：引擎通过 4814 指令增量上传/拉取用户词库，并使用 COS 进行全量上传和下载。常用语与语音个人词典走独立通道，不在此页展示。</string>
+    <string name="sync_status_engine_section">本地同步状态</string>
+    <string name="sync_status_last_upload">上次增量上传成功时间</string>
+    <string name="sync_status_last_config">同步配置更新时间</string>
+    <string name="sync_status_last_pull">上次增量拉取成功时间</string>
+    <string name="sync_status_local_msg">本地消息 ID</string>
+    <string name="sync_status_cloud_msg">云端消息 ID</string>
+    <string name="sync_status_no_record">暂无本地同步记录</string>
+    <string name="sync_status_never">从未同步</string>
+    <string name="sync_status_hook_section">内核 Hook</string>
+    <string name="sync_status_hook_degraded">以下 Hook 未安装：%1$s</string>
+    <string name="sync_status_group_section">设备组</string>
+    <string name="sync_status_group_id">设备组 ID</string>
+    <string name="sync_status_func_switch">功能开关</string>
+    <string name="sync_status_devices">设备数量</string>
+    <string name="sync_status_not_linked">未加入</string>
+    <string name="sync_status_learned_section">自动学习词库（%1$d）</string>
+    <string name="sync_status_learned_section_limited">自动学习词库（显示 %1$d / 共 %2$d）</string>
+    <string name="sync_status_learned_empty">本机暂无自动学习的词条</string>
+    <string name="sync_status_learned_unavailable">无法读取本地用户词库</string>
+    <string name="sync_status_offline">Gboard 引擎未运行，无法读取同步详情</string>
+    <string name="wechat_error_missing_uin">身份信息缺少 UIN</string>
+    <string name="wechat_error_missing_key">身份信息缺少密钥</string>
+    <string name="wechat_error_empty_group">尚未加入设备组</string>
+    <string name="wechat_error_clipboard_send">发送剪贴板失败</string>
+    <string name="wechat_error_update_switch">修改同步开关失败</string>
+    <string name="wechat_error_invalid_device_uin">无效的设备 UIN</string>
+    <string name="wechat_error_device_name_empty">设备名称不能为空</string>
+    <string name="wechat_error_device_name_too_long">设备名称过长</string>
+    <string name="wechat_error_rename_device">修改设备名称失败</string>
+    <string name="wechat_error_cannot_unbind_self">不能解除当前设备</string>
+    <string name="wechat_error_create_match_code">生成匹配码失败</string>
+    <string name="wechat_error_create_match_code_empty">生成匹配码失败（返回为空）</string>
+    <string name="wechat_error_confirm_link">确认关联失败</string>
+    <string name="wechat_error_fetch_words">获取个人词库失败</string>
+    <string name="wechat_error_word_empty">词语不能为空</string>
+    <string name="wechat_error_add_word">添加词语失败</string>
+    <string name="wechat_error_delete_word">删除词语失败</string>
+    <string name="wechat_error_update_word">修改词语失败</string>
+    <string name="wechat_error_match_code_format">配对码必须是六位数字</string>
+    <string name="wechat_error_device_name_invalid">设备名称无效</string>
+    <string name="wechat_error_existing_identity_incomplete">已有关联身份不完整</string>
+    <string name="wechat_error_legacy_match_code_expired">旧身份匹配码已失效</string>
+    <string name="wechat_error_legacy_confirm_timeout">旧设备确认超时</string>
+    <string name="wechat_error_migration_group_mismatch">身份迁移后设备组不一致</string>
+    <string name="wechat_error_register_oauth_failed">微信身份注册失败（oauth %1$d）</string>
+    <string name="wechat_error_register_response_incomplete">微信身份注册响应不完整</string>
+    <string name="wechat_error_register_uin_failed">微信身份注册失败（uin %1$d）</string>
+    <string name="wechat_error_register_missing_uin">微信身份注册未返回 UIN</string>
+    <string name="wechat_error_bind_failed">配对失败（bind %1$d）</string>
+    <string name="wechat_error_bind_missing_id">配对响应缺少 bind_id</string>
+    <string name="wechat_error_bind_fetch_failed">配对查询失败（fetch %1$d）</string>
+    <string name="wechat_error_pairing_cancelled">配对已取消</string>
+    <string name="wechat_error_pairing_timeout">配对超时，请在官方微信输入法中确认</string>
+    <string name="wechat_error_response_missing_body">微信配对响应缺少业务体（cmd 4814/%1$d, %2$s）</string>
+    <string name="wechat_error_http">微信配对 HTTP %1$d</string>
+    <string name="wechat_error_match_code_expired">匹配码已失效</string>
+    <string name="wechat_error_match_code_in_use">匹配码正在使用</string>
+    <string name="wechat_error_match_code_wrong">匹配码错误</string>
+    <string name="wechat_error_peer_rejected">对方拒绝</string>
+    <string name="wechat_error_peer_linked">对方已关联其他设备</string>
+    <string name="wechat_error_device_limit">设备数量已达上限</string>
+    <string name="wechat_error_confirm_timeout">确认超时</string>
+    <string name="wechat_error_version_conflict">版本冲突</string>
+    <string name="wechat_error_not_in_group">不在设备组中</string>
+    <string name="wechat_error_function_disabled">功能未开启</string>
+    <string name="wechat_error_code">err %1$d</string>
+    <string name="wechat_error_with_reason">%1$s（%2$s）</string>
+    <string name="cross_device_sync_title">跨设备同步</string>
+    <string name="cross_device_sync_summary">跨设备复制粘贴、个人词库与常用语同步</string>
+    <string name="cross_device_sync_clipboard_title">跨设备复制粘贴</string>
+    <string name="cross_device_sync_clipboard_summary">复制文字后，关联设备可粘贴</string>
+    <string name="cross_device_sync_user_dict_title">同步个人词库</string>
+    <string name="cross_device_sync_user_dict_summary">关联设备可同步个人词库</string>
+    <string name="cross_device_sync_hot_words_title">同步常用语</string>
+    <string name="cross_device_sync_hot_words_summary">关联设备可同步常用语的内容</string>
+    <string name="cross_device_sync_not_linked">尚未关联设备</string>
+    <string name="cross_device_sync_not_linked_summary">请先在「关联设备」页面关联设备</string>
+    <string name="cross_device_sync_update_failed">设置失败，请稍后重试</string>
+</resources>

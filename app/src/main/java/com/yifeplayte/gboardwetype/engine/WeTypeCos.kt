@@ -1,0 +1,72 @@
+package com.yifeplayte.gboardwetype.engine
+
+import android.util.Log
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Performs the engine's COS transfers in-process.
+ *
+ * WeType's engine hands the host a **pre-signed** URL plus the local file path
+ * (`ClientCosAPIParam{url, file_path, key, bucket_name}`); the official client
+ * just does an HTTPS PUT/GET with it (`com.tencent.wetype.plugin.hld.cos.b`).
+ * On Android there is no external transfer process, so this does the same and
+ * reports the result back through `onClientCosAPI`'s completion callback.
+ */
+object WeTypeCos {
+    private const val TAG = "GboardWeType"
+    private const val CONNECT_TIMEOUT = 15_000
+    private const val READ_TIMEOUT = 60_000
+
+    @Volatile
+    private var daemon: EngineDaemon? = null
+
+    fun bind(engine: EngineDaemon) {
+        daemon = engine
+    }
+
+    /** Called from native (NativeEngine.cosTransfer) when the engine needs a transfer. */
+    @JvmStatic
+    fun transfer(url: String, path: String, upload: Boolean, job: Int) {
+        Thread({ run(url, path, upload, job) }, "GboardWeTypeCos").apply { isDaemon = true }.start()
+    }
+
+    private fun run(url: String, path: String, upload: Boolean, job: Int) {
+        var code = -1
+        try {
+            val file = File(path)
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.connectTimeout = CONNECT_TIMEOUT
+            conn.readTimeout = READ_TIMEOUT
+            conn.useCaches = false
+            if (upload) {
+                conn.requestMethod = "PUT"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/octet-stream")
+                conn.setFixedLengthStreamingMode(file.length())
+                file.inputStream().use { input ->
+                    conn.outputStream.use { output -> input.copyTo(output, 1 shl 16) }
+                }
+                code = if (conn.responseCode in 200..299) 0 else -2
+            } else {
+                conn.requestMethod = "GET"
+                val rc = conn.responseCode
+                if (rc in 200..299) {
+                    file.parentFile?.mkdirs()
+                    conn.inputStream.use { input ->
+                        file.outputStream().use { output -> input.copyTo(output, 1 shl 16) }
+                    }
+                    code = 0
+                } else {
+                    code = -2
+                }
+            }
+            Log.i(TAG, "cos ${if (upload) "upload" else "download"} job=$job code=$code")
+        } catch (t: Throwable) {
+            Log.w(TAG, "cos ${if (upload) "upload" else "download"} job=$job failed", t)
+            code = -1
+        }
+        runCatching { daemon?.cosCompleted(job, code) }
+    }
+}

@@ -1,0 +1,68 @@
+# GboardWeType
+
+用微信输入法（WeType）4.0.2 的拼音引擎接管 Gboard 中文候选的 LSPosed 模块。
+
+## 工作方式
+
+- **模块 App**：只提供设置页、官方 APK 导入、设备关联/同步开关等界面，不常驻后台。
+- **Gboard 进程**：LSPosed 注入 `WeTypeKernel`，在进程内加载 fake-JNI harness（`libgwt_engine.so`）和从用户导入的官方 WeType APK 提取的引擎库/词库；引擎、wetap 推送长连接、剪贴板同步都在 Gboard 进程内运行。
+- **引擎**：26 键/9 键候选、选词学习、联想、拼写 Plus、云输入、设备组词库/常用语同步均由 WeType 引擎完成。
+- **跨设备能力**：统一使用 4.0.2（protocol 402）身份；设备组、常用语、个人词典、剪贴板同步、功能开关通过 `4814/*` 协议与官方服务端交互；剪贴板更新使用 wetap 推送（eventType 4/7），无周期轮询；开关变化通过广播实时同步到设置页。
+- **无引擎载荷仓库**：仓库不包含微信 APK、引擎 `.so`、词库或反编译代码；用户在设置页导入官方 4.0.2 APK 后，由设备端校验、提取并修补。
+
+## 目录
+
+```text
+app/src/main/java/com/yifeplayte/gboardwetype/
+├── activity/        Compose/Miuix 设置页（首页、关联设备、跨设备同步、常用语、个人词典、自动学习、引擎等）
+├── engine/          引擎宿主（EngineDaemon）、运行时导入/补丁、wetap 推送、COS、词库读取
+├── hook/            LSPosed 注入入口、Gboard hook（WeTypeKernel）、云协议与剪贴板同步
+└── utils/           UI↔Gboard 广播桥、身份同步、设备组匹配码、重启等
+app/src/main/java/com/tencent/wetap/business/
+                     最小 wetap JNI ABI 声明（用于加载官方 wetap 原生库）
+app/src/main/cpp/
+├── jinterop.c       fake-JNI WeType harness
+├── jni_bridge.c     Java NativeEngine ↔ harness JNI 桥
+├── libandroid_shim.c  假 libandroid（AAssetManager/ALooper）
+└── CMakeLists.txt   构建 libgwt_engine.so 与 libandroi_.so
+docs/
+├── ARCHITECTURE.md  当前架构与数据流（以本文和代码为准）
+├── PLAN.md          开发、协议与真机验证历史记录
+└── ENGINE_CONTRACT.md  Gboard 引擎契约历史记录
+.github/workflows/ci.yml.disabled  JVM 单测 + release 构建模板（当前禁用）
+scripts/deploy_test_device.sh  构建、安装并配置 设备A 上的 LSPosed
+```
+
+## 构建
+
+```bash
+./gradlew :app:testDebugUnitTest
+./gradlew :app:assembleRelease
+# 输出: app/build/outputs/apk/release/GboardWeType-<timestamp>.apk
+```
+
+仅构建 `arm64-v8a`；模块 APK 不包含微信引擎库/词库。CI 工作流模板见
+`.github/workflows/ci.yml.disabled`（当前按要求禁用，重命名为 `.yml` 并启用 workflow 后生效）。
+
+## 使用
+
+1. 安装 APK，在 LSPosed 中启用模块，作用域勾选 `com.google.android.inputmethod.latin`。
+2. 打开模块设置页，在「微信输入法引擎」导入官方微信输入法 4.0.2 APK（SHA-256 校验通过后重启 Gboard）。
+3. 首次输入时 Gboard 在私有目录 `app_wetype_engine_guest/` 解压并加载引擎；之后正常使用 Gboard 26 键/9 键中文输入。
+4. 需要跨设备同步时，在「设备关联」中用六位匹配码关联另一台设备；在「跨设备同步」中控制复制粘贴/个人词库/常用语开关。
+5. 模块设置页只用于配置，关闭后不需要保持后台。
+
+## 已知限制
+
+- 引擎运行在 Gboard 进程内，内存与稳定性风险由 Gboard 进程承担。
+- Gboard hook 依赖 Gboard 内部类结构（通过 DexKit 解析），Gboard 升级可能导致 hook 失效；失败时 logcat 与「自动学习」页会显示未安装的 Hook 名称。
+- 引擎库补丁依赖官方 4.0.2 APK 的固定版本（SHA-256 校验），其他版本需补充 `EngineSpecs` 与补丁偏移。
+- 仅支持 `arm64-v8a`；导入/清除/重启依赖 root（libsu）。
+- 剪贴板同步当前仅支持文本，图片剪贴板未实现。
+- 引擎与词库归腾讯所有，仓库不包含、不再分发；使用需遵守腾讯条款。
+
+## 上游与许可
+
+- fake-JNI harness / 引擎补丁思路来自 [yu1745/wetype-ime-linux](https://github.com/yu1745/wetype-ime-linux)
+  与 [zhl-HFUT/vtype-linux](https://github.com/zhl-HFUT/vtype-linux)（GPL-3.0）。
+- 其余代码为本项目实现。

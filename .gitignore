@@ -1,0 +1,11 @@
+.gradle/
+build/
+**/build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+
+# WeType engine payloads (extracted from the official APK, never committed)
+app/.cxx/
