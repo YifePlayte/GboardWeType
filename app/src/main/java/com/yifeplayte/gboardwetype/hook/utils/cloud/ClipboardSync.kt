@@ -1,6 +1,7 @@
 package com.yifeplayte.gboardwetype.hook.utils.cloud
 
 import android.content.ClipData
+import android.content.ContentUris
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
@@ -88,6 +89,8 @@ object ClipboardSync {
     @Volatile
     private var suppressImageUri = ""
     @Volatile
+    private var suppressImageDigest = ""
+    @Volatile
     private var suppressUntil = 0L
     @Volatile
     private var lastRefreshErrorAt = 0L
@@ -133,6 +136,7 @@ object ClipboardSync {
             lastSentImageAt = 0L
             suppressText = ""
             suppressImageUri = ""
+            suppressImageDigest = ""
             suppressUntil = 0L
             prefs = null
         }
@@ -141,6 +145,9 @@ object ClipboardSync {
         if (oldImageUri.isNotBlank()) {
             runCatching { context.contentResolver.delete(Uri.parse(oldImageUri), null, null) }
         }
+        Thread({ cleanupSavedImages(context, keep = null) }, "GboardWeTypeClipboardCleanup")
+            .apply { isDaemon = true }
+            .start()
         if (oldListener != null && oldContext != null) {
             mainHandler.post {
                 runCatching {
@@ -213,6 +220,8 @@ object ClipboardSync {
                 lastSentAt = 0L
                 lastSentImageDigest = ""
                 lastSentImageAt = 0L
+                suppressImageUri = ""
+                suppressImageDigest = ""
             }
             schedule = groupId > 0L
             if (!started) {
@@ -349,6 +358,7 @@ object ClipboardSync {
             if (identityJson.isBlank() || groupId == 0L ||
                 funcSwitch and CLIPBOARD_SWITCH == 0L
             ) return
+            if (digest == suppressImageDigest && now < suppressUntil) return
             if (digest == lastSentImageDigest && now - lastSentImageAt in 0..SEND_DEDUP_WINDOW_MS) return
             lastSentImageDigest = digest
             lastSentImageAt = now
@@ -640,6 +650,13 @@ object ClipboardSync {
         return null
     }
 
+    private data class SavedImage(
+        val uri: Uri,
+        val kind: ClipboardMedia.ImageKind,
+        val size: Int,
+        val md5: String,
+    )
+
     private fun receiveImageCos(message: WeChatPairing.ClipboardMessage) {
         if (isExpired(message)) {
             Log.i(TAG, "clipboard sync ignore expired imageCos version=${message.version}")
@@ -650,9 +667,8 @@ object ClipboardSync {
                 ?: throw IOException("invalid image payload")
             val downloaded = ClipboardMedia.get(payload.path, ClipboardMedia.MAX_IMAGE_BYTES)
             val decoded = ClipboardMedia.decryptImage(downloaded, payload.key)
-            if (payload.md5.isNotBlank() &&
-                !payload.md5.equals(ClipboardMedia.md5Hex(decoded), ignoreCase = true)
-            ) {
+            val md5 = ClipboardMedia.md5Hex(decoded)
+            if (payload.md5.isNotBlank() && !payload.md5.equals(md5, ignoreCase = true)) {
                 throw IOException("image md5 mismatch")
             }
             val kind = ClipboardMedia.sniffImage(decoded)
@@ -660,20 +676,46 @@ object ClipboardSync {
             val ctx = appContext ?: throw IOException("no context")
             val uri = saveImageToMediaStore(ctx, decoded, kind)
                 ?: throw IOException("save image failed")
-            Triple(uri, kind, decoded.size)
+            SavedImage(uri, kind, decoded.size, md5)
         }
-        result.onSuccess { (uri, kind, size) ->
+        result.onSuccess { saved ->
             Log.i(
                 TAG,
-                "clipboard sync image received bytes=$size mime=${kind.mime} " +
+                "clipboard sync image received bytes=${saved.size} mime=${saved.kind.mime} " +
                     "version=${message.version} from=${message.fromUin}",
             )
             val previousUri = prefs?.getString(KEY_LAST_IMAGE_URI, "").orEmpty()
-            prefs?.edit()?.putString(KEY_LAST_IMAGE_URI, uri.toString())?.apply()
-            applyRemoteImage(uri, kind, message, previousUri)
+            prefs?.edit()?.putString(KEY_LAST_IMAGE_URI, saved.uri.toString())?.apply()
+            applyRemoteImage(saved.uri, saved.kind, message, previousUri, saved.md5)
         }.onFailure { error ->
             Log.w(TAG, "clipboard sync imageCos failed: ${error.message}", error)
         }
+    }
+
+    private fun cleanupSavedImages(context: Context, keep: Uri?) {
+        runCatching {
+            val resolver = context.contentResolver
+            val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val selection = "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
+            val args = arrayOf("${Environment.DIRECTORY_PICTURES}/WeType%")
+            val saved = ArrayList<Uri>()
+            resolver.query(
+                collection,
+                arrayOf(MediaStore.Images.Media._ID),
+                selection,
+                args,
+                null,
+            )?.use { cursor ->
+                val idIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                while (cursor.moveToNext()) {
+                    saved.add(ContentUris.withAppendedId(collection, cursor.getLong(idIndex)))
+                }
+            }
+            for (uri in saved) {
+                if (keep != null && uri == keep) continue
+                runCatching { resolver.delete(uri, null, null) }
+            }
+        }.onFailure { Log.w(TAG, "clipboard sync cleanup images failed", it) }
     }
 
     private fun saveImageToMediaStore(
@@ -715,6 +757,7 @@ object ClipboardSync {
         kind: ClipboardMedia.ImageKind,
         message: WeChatPairing.ClipboardMessage,
         previousUri: String = "",
+        md5: String = "",
     ) {
         val now = System.currentTimeMillis()
         if (isExpired(message)) {
@@ -722,6 +765,7 @@ object ClipboardSync {
             return
         }
         suppressImageUri = uri.toString()
+        suppressImageDigest = md5
         suppressUntil = now + SUPPRESS_WINDOW_MS
         mainHandler.post {
             val ctx = appContext ?: return@post
@@ -746,6 +790,7 @@ object ClipboardSync {
                     }
                 }
             }.onFailure { Log.w(TAG, "clipboard sync apply image failed", it) }
+            mediaExecutor.execute { cleanupSavedImages(ctx, keep = uri) }
         }
     }
 

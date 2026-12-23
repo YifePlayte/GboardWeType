@@ -113,7 +113,10 @@ object ClipboardMedia {
         require(parsed.protocol.equals("https", ignoreCase = true)) {
             "only https clipboard URLs are allowed"
         }
-        require(!parsed.host.isNullOrBlank()) { "invalid clipboard URL" }
+        val host = parsed.host?.lowercase().orEmpty()
+        require(host == "myqcloud.com" || host.endsWith(".myqcloud.com")) {
+            "unexpected clipboard host: $host"
+        }
     }
 
     fun put(url: String, data: ByteArray) {

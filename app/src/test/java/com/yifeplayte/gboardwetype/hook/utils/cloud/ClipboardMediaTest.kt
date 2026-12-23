@@ -48,6 +48,12 @@ class ClipboardMediaTest {
         assertThrows(IllegalArgumentException::class.java) {
             ClipboardMedia.put("http://example.com/upload", byteArrayOf(1))
         }
+        assertThrows(IllegalArgumentException::class.java) {
+            ClipboardMedia.get("https://example.com/file", 1024)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ClipboardMedia.put("https://example.com/upload", byteArrayOf(1))
+        }
     }
 
     @Test
