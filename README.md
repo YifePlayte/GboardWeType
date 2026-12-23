@@ -44,6 +44,31 @@ scripts/deploy_test_device.sh  构建、安装并配置 设备A 上的 LSPosed
 仅构建 `arm64-v8a`；模块 APK 不包含微信引擎库/词库。CI 工作流模板见
 `.github/workflows/ci.yml.disabled`（当前按要求禁用，重命名为 `.yml` 并启用 workflow 后生效）。
 
+### 签名
+
+签名参数通过环境变量读取（见 `app/build.gradle.kts`）：
+
+| 环境变量 | 含义 |
+| --- | --- |
+| `SIGNING_STORE_FILE` | jks 文件路径 |
+| `SIGNING_STORE_PASSWORD` | keystore 密码 |
+| `SIGNING_KEY_ALIAS` | 密钥别名 |
+| `SIGNING_KEY_PASSWORD` | 密钥密码 |
+
+配置 `SIGNING_STORE_FILE` 后 release 使用正式签名；未配置时本地保留 debug 签名回退，保证可直接安装测试。
+
+GitHub Actions 使用四个 secrets：`SIGNING_KEYSTORE_BASE64`（`base64 -w0 release.jks`）、`SIGNING_STORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`。工作流把 base64 解码到 `$RUNNER_TEMP/release.jks` 并写入 `$GITHUB_ENV`；未配置 `SIGNING_KEYSTORE_BASE64` 时跳过并使用 debug 回退。
+
+```bash
+SIGNING_STORE_FILE=/绝对路径/release.jks \
+SIGNING_STORE_PASSWORD=**** \
+SIGNING_KEY_ALIAS=your-alias \
+SIGNING_KEY_PASSWORD=**** \
+./gradlew :app:assembleRelease
+
+apksigner verify --print-certs app/build/outputs/apk/release/GboardWeType-*.apk
+```
+
 ## 使用
 
 1. 安装 APK，在 LSPosed 中启用模块，作用域勾选 `com.google.android.inputmethod.latin`。

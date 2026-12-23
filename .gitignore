@@ -9,3 +9,7 @@ captures/
 
 # WeType engine payloads (extracted from the official APK, never committed)
 app/.cxx/
+
+# Signing material
+*.jks
+*.keystore
