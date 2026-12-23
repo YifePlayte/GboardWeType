@@ -17,6 +17,7 @@ class WeChatPairingTest {
             varintField(5, 60),
             bytesField(6, "你好".toByteArray()),
             varintField(7, 999),
+            bytesField(8, byteArrayOf(1, 2, 3)),
             bytesField(9, "trace-1".toByteArray()),
         )
         val payload = concat(
@@ -30,6 +31,7 @@ class WeChatPairingTest {
             assertEquals(1, type)
             assertEquals("ignored", data)
             assertArrayEquals("你好".toByteArray(), binaryData)
+            assertArrayEquals(byteArrayOf(1, 2, 3), extraInfo)
             assertEquals(999L, fromUin)
             assertEquals(1_700_000_000L, expireAt)
             assertEquals(60L, expiration)

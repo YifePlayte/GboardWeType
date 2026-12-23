@@ -100,11 +100,29 @@ object WeChatPairing {
         val type: Int,
         val data: String,
         val binaryData: ByteArray,
+        val extraInfo: ByteArray = ByteArray(0),
         val fromUin: Long,
         val expireAt: Long,
         val expiration: Long,
         val traceId: String,
     )
+
+    /** `GetImeUploadCosReq` (4814/60) result for clipboard text/image uploads. */
+    data class ClipUpload(
+        val bucket: String,
+        val key: String,
+        val region: String,
+        val downloadUrl: String,
+        val uploadUrl: String,
+        val fileSizeLimitKB: Long,
+    )
+
+    const val CLIPBOARD_TYPE_TEXT_ORI = 1
+    const val CLIPBOARD_TYPE_TEXT_COS = 2
+    const val CLIPBOARD_TYPE_IMAGE_ORI = 5
+    const val CLIPBOARD_TYPE_IMAGE_COS = 6
+    private const val CLIPBOARD_UPLOAD_BIZ = 6L
+    private const val CLIPBOARD_UPLOAD_METHOD = 3L
 
     data class ClipboardState(
         val groupId: Long,
@@ -257,13 +275,28 @@ object WeChatPairing {
         deviceName: String,
         groupId: Long,
         text: String,
+    ): Long = sendClipboardMessage(
+        identityJson = identityJson,
+        deviceName = deviceName,
+        groupId = groupId,
+        type = CLIPBOARD_TYPE_TEXT_ORI,
+        binaryData = text.toByteArray(Charsets.UTF_8),
+    )
+
+    /** Sends a `ClipboardMsg` of any supported type (text/image/COS payload). */
+    fun sendClipboardMessage(
+        identityJson: String,
+        deviceName: String,
+        groupId: Long,
+        type: Int,
+        binaryData: ByteArray,
+        traceId: String = randomHex(8),
     ): Long {
         require(groupId != 0L) { text(R.string.wechat_error_empty_group, "Device group is empty") }
         val identity = identity(identityJson, deviceName)
-        val traceId = randomHex(8)
         val message = concat(
-            number(2, 1), // ClipboardType.TypeTextOri
-            blob(6, text.toByteArray(Charsets.UTF_8)),
+            number(2, type.toLong()),
+            blob(6, binaryData),
             blob(9, traceId.toByteArray(Charsets.UTF_8)),
         )
         val request = concat(
@@ -287,6 +320,52 @@ object WeChatPairing {
         return longField(fields, 2)
     }
 
+    /**
+     * Requests a short-lived COS upload target for clipboard data with
+     * `GetImeUploadCosReq` (4814/60). Clipboard uploads use uploadBiz
+     * `BizUserClipboardData (6)`, method 3, and a custom path extension.
+     */
+    fun requestClipboardUpload(
+        identityJson: String,
+        deviceName: String,
+        extension: String,
+    ): ClipUpload {
+        val identity = identity(identityJson, deviceName)
+        val ext = extension.trim().trimStart('.').takeIf { it.isNotEmpty() } ?: "bin"
+        val extString = JSONObject()
+            .put("log_fully_custom_path", "${System.currentTimeMillis()}.$ext")
+            .toString()
+        val request = concat(
+            number(1, CLIPBOARD_UPLOAD_BIZ),
+            blob(2, extString.toByteArray(Charsets.UTF_8)),
+            number(3, CLIPBOARD_UPLOAD_METHOD),
+        )
+        val response = api(
+            uin = identity.uin,
+            key = identity.sharedKey,
+            subCommand = 60,
+            body = request,
+            deviceInfo = identity.deviceInfo,
+            stamp = identity.stamp(),
+            task = 1,
+        )
+        val fields = fields(response)
+        val upload = ClipUpload(
+            bucket = stringField(fields, 1),
+            key = stringField(fields, 2),
+            region = stringField(fields, 3),
+            downloadUrl = stringField(fields, 4),
+            uploadUrl = stringField(fields, 5),
+            fileSizeLimitKB = longField(fields, 6),
+        )
+        if (upload.uploadUrl.isBlank() || upload.downloadUrl.isBlank()) {
+            throw IOException(
+                text(R.string.wechat_error_cos_upload, "Failed to get clipboard upload URL")
+            )
+        }
+        return upload
+    }
+
     private fun parseClipboardMessage(bytes: ByteArray): ClipboardMessage {
         val fields = fields(bytes)
         return ClipboardMessage(
@@ -294,6 +373,7 @@ object WeChatPairing {
             type = intField(fields, 2),
             data = stringField(fields, 3),
             binaryData = one(fields, 6) ?: ByteArray(0),
+            extraInfo = one(fields, 8) ?: ByteArray(0),
             fromUin = longField(fields, 7) ?: 0L,
             expireAt = longField(fields, 4) ?: 0L,
             expiration = longField(fields, 5) ?: 0L,

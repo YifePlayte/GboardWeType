@@ -55,8 +55,9 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 - **词库/常用语**：引擎按设备组配置做增量同步；`UserDictStore` 只读解析
   `work/userdict/` 下的 LevelDB（`!v2u!<拼音>` 自动学习词、`!dcsc!CurrentInfoV3`
   同步状态）。
-- **剪贴板**：`ClipboardSync` 监听本机文本剪贴板，通过 4814/36 上传；远端更新由
-  wetap 推送（eventType 4/7）触发应用，无周期轮询，约 60 秒节流刷新。
+- **剪贴板**：`ClipboardSync` 监听本机文本/图片剪贴板；文本走 4814/36，图片经
+  4814/60 获取 COS 地址上传后发送 TypeImageCos；远端更新由 wetap 推送（eventType 4/7）
+  触发应用，无周期轮询，约 60 秒节流刷新。
 - **功能开关**：`CrossDeviceSyncPage` 调 4814/39 并广播给 Gboard 进程；
   Gboard 收到 wetap 推送或刷新设备组后，通过带 token 的 `ACTION_GROUP_CHANGED`
   广播回 UI，页面实时更新，下拉刷新作为兜底。
@@ -86,5 +87,5 @@ Gboard 进程 (com.google.android.inputmethod.latin)
   自动学习页显示失败名称，但不会自动适配新版本。
 - 引擎补丁仅支持官方 4.0.2 APK 的固定偏移；新版本需要重新分析并更新
   `EngineSpecs`。
-- 剪贴板同步目前仅支持文本；图片剪贴板/COS 传输未实现。
+- 剪贴板同步支持文本与图片：文本内联（TypeTextOri）或通过正文 COS（TypeTextCos），图片通过 4814/60 获取 COS 上传地址、AES/CTR 加密后以 TypeImageCos 发送，接收端下载/解密后写入 MediaStore 并设置系统剪贴板。
 - root（libsu）是导入/清除/读取 guest 状态的硬依赖。

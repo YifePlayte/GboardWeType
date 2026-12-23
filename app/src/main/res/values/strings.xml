@@ -259,6 +259,7 @@ These words are only used to improve your voice input and for no other purpose.<
     <string name="wechat_error_pairing_cancelled">Pairing cancelled</string>
     <string name="wechat_error_pairing_timeout">Pairing timed out; confirm in the official WeType app</string>
     <string name="wechat_error_response_missing_body">WeType response has no body (cmd 4814/%1$d, %2$s)</string>
+    <string name="wechat_error_cos_upload">Failed to get clipboard upload URL</string>
     <string name="wechat_error_http">WeType HTTP %1$d</string>
     <string name="wechat_error_match_code_expired">Match code expired</string>
     <string name="wechat_error_match_code_in_use">Match code is in use</string>
@@ -275,7 +276,7 @@ These words are only used to improve your voice input and for no other purpose.<
     <string name="cross_device_sync_title">Cross-device sync</string>
     <string name="cross_device_sync_summary">Cross-device clipboard, personal dictionary and common phrases sync</string>
     <string name="cross_device_sync_clipboard_title">Cross-device copy &amp; paste</string>
-    <string name="cross_device_sync_clipboard_summary">Copy text and paste it on linked devices</string>
+    <string name="cross_device_sync_clipboard_summary">Copy text or images and paste them on linked devices</string>
     <string name="cross_device_sync_user_dict_title">Sync personal dictionary</string>
     <string name="cross_device_sync_user_dict_summary">Sync your personal dictionary across linked devices</string>
     <string name="cross_device_sync_hot_words_title">Sync common phrases</string>

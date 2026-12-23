@@ -259,6 +259,7 @@
     <string name="wechat_error_pairing_cancelled">配对已取消</string>
     <string name="wechat_error_pairing_timeout">配对超时，请在官方微信输入法中确认</string>
     <string name="wechat_error_response_missing_body">微信配对响应缺少业务体（cmd 4814/%1$d, %2$s）</string>
+    <string name="wechat_error_cos_upload">获取剪贴板上传地址失败</string>
     <string name="wechat_error_http">微信配对 HTTP %1$d</string>
     <string name="wechat_error_match_code_expired">匹配码已失效</string>
     <string name="wechat_error_match_code_in_use">匹配码正在使用</string>
@@ -275,7 +276,7 @@
     <string name="cross_device_sync_title">跨设备同步</string>
     <string name="cross_device_sync_summary">跨设备复制粘贴、个人词库与常用语同步</string>
     <string name="cross_device_sync_clipboard_title">跨设备复制粘贴</string>
-    <string name="cross_device_sync_clipboard_summary">复制文字后，关联设备可粘贴</string>
+    <string name="cross_device_sync_clipboard_summary">复制文字、图片后，关联设备可粘贴</string>
     <string name="cross_device_sync_user_dict_title">同步个人词库</string>
     <string name="cross_device_sync_user_dict_summary">关联设备可同步个人词库</string>
     <string name="cross_device_sync_hot_words_title">同步常用语</string>
