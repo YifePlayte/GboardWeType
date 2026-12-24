@@ -117,8 +117,8 @@ object WeChatPairing {
     const val CLIPBOARD_TYPE_TEXT_COS = 2
     const val CLIPBOARD_TYPE_IMAGE_ORI = 5
     const val CLIPBOARD_TYPE_IMAGE_COS = 6
-    private const val CLIPBOARD_UPLOAD_BIZ = 6L
-    private const val CLIPBOARD_UPLOAD_METHOD = 3L
+    internal const val CLIPBOARD_UPLOAD_BIZ = 6L
+    internal const val CLIPBOARD_UPLOAD_METHOD = 3L
 
     data class ClipboardState(
         val groupId: Long,
@@ -147,128 +147,22 @@ object WeChatPairing {
 
     const val DEFAULT_USER_WORD_CAPACITY = 700
 
-    /**
-     * `GetGroupInfo` (cmd 4814 sub 34) with the stored identity. The group id,
-     * func switch and hot-word version are exactly what the WeType engine's
-     * `SessionConfig.GroupSyncInfo` needs, so this is what turns cross-device
-     * dictionary/common-phrase sync on.
-     */
-    fun fetchGroupInfo(identityJson: String, deviceName: String): GroupInfo {
-        val json = JSONObject(identityJson)
-        val uin = json.optLong("uin")
-        require(uin != 0L) { text(R.string.wechat_error_missing_uin, "Identity is missing UIN") }
-        val privatePem = json.optString("private_pem")
-        val serverKey = json.optString("server_key")
-        require(privatePem.isNotBlank() && serverKey.isNotBlank()) {
-            text(R.string.wechat_error_missing_key, "Identity is missing keys")
-        }
-        val sharedKey = Secp128r1.deriveSharedKey(privatePem, serverKey)
-        val deviceInfo = buildWeChatDeviceInfo(deviceName)
-        val offset = syncTimestamp()
-        val stamp = System.currentTimeMillis() + offset
+    fun fetchGroupInfo(identityJson: String, deviceName: String): GroupInfo =
+        WeChatGroupApi.fetchGroupInfo(identityJson, deviceName)
 
-        val request = WeChatCodec.encodeGetGroupInfoRequest(uin)
-        val response = api(
-            uin = uin,
-            key = sharedKey,
-            subCommand = 34,
-            body = request,
-            deviceInfo = deviceInfo,
-            stamp = stamp,
-            task = 1,
-        )
-        val fields = WeChatCodec.fields(response)
-        // The official client never checks GetGroupInfoRsp.err_code: it parses
-        // `group` and treats a missing group / groupId == 0 as "not in a group"
-        // (jadx group/c.java onTaskEnd -> j4(empty GroupInfo)). The server
-        // currently returns err_code=10020 with no group after this device is
-        // removed from its group, which must take the same not-in-group path
-        // instead of surfacing as a load failure.
-        val remarkName = WeChatCodec.stringField(fields, 3)
-        val groupBytes = WeChatCodec.one(fields, 1)
-            ?: return GroupInfo(0, 0, 0, emptyList(), remarkName)
-        val group = WeChatCodec.fields(groupBytes)
-        val groupId = WeChatCodec.longField(group, 1) ?: 0L
-        if (groupId == 0L) return GroupInfo(0, 0, 0, emptyList(), remarkName)
-        val hotWords = WeChatCodec.one(group, 4)?.let { WeChatCodec.fields(it) }
-        val devices = group[2].orEmpty().mapNotNull { bytes ->
-            val bound = WeChatCodec.fields(bytes)
-            val deviceUin = WeChatCodec.longField(bound, 1)
-            val info = WeChatCodec.one(bound, 2)?.let { WeChatCodec.fields(it) } ?: return@mapNotNull null
-            Device(
-                uin = deviceUin,
-                name = WeChatCodec.stringField(info, 1),
-                platform = WeChatCodec.intField(info, 2),
-                bindTime = WeChatCodec.longField(info, 3),
-                clientVersion = WeChatCodec.stringField(info, 4),
-                supportFileTransfer = WeChatCodec.intField(info, 5) != 0,
-                originName = WeChatCodec.stringField(info, 6),
-            )
-        }
-        return GroupInfo(
-            groupId = groupId,
-            funcSwitch = WeChatCodec.longField(group, 5) ?: 0L,
-            hotWordVersion = hotWords?.let { WeChatCodec.longField(it, 1) } ?: 0L,
-            devices = devices,
-            remarkName = remarkName,
-        )
-    }
-
-    /**
-     * Polls the group's latest clipboard message with `GetGroupInfo` (4814/34)
-     * using filter=clipboard (2) and the local clipboard version. The server
-     * returns the newest `GroupInfo.clipboardMsg` (field 3) only when it is
-     * newer than [currentVersion].
-     */
     fun fetchClipboardState(
         identityJson: String,
         deviceName: String,
         currentVersion: Long,
-    ): ClipboardState {
-        val identity = identity(identityJson, deviceName)
-        val request = WeChatCodec.encodeClipboardStateRequest(identity.uin, currentVersion)
-        val response = api(
-            uin = identity.uin,
-            key = identity.sharedKey,
-            subCommand = 34,
-            body = request,
-            deviceInfo = identity.deviceInfo,
-            stamp = identity.stamp(),
-            task = 1,
-        )
-        val responseFields = WeChatCodec.fields(response)
-        val groupBytes = WeChatCodec.one(responseFields, 1)
-            ?: return ClipboardState(0L, 0L)
-        val group = WeChatCodec.fields(groupBytes)
-        val members = group[2].orEmpty().mapNotNull { raw ->
-            WeChatCodec.longField(WeChatCodec.fields(raw), 1)?.takeIf { it != 0L }
-        }.toSet()
-        return ClipboardState(
-            groupId = WeChatCodec.longField(group, 1) ?: 0L,
-            funcSwitch = WeChatCodec.longField(group, 5) ?: 0L,
-            message = WeChatCodec.one(group, 3)?.let(::parseClipboardMessage),
-            members = members,
-        )
-    }
+    ): ClipboardState = WeChatClipboardApi.fetchClipboardState(identityJson, deviceName, currentVersion)
 
-    /**
-     * Sends a text clipboard message to the device group with `SendClipboardMsg`
-     * (4814/36). Returns the new server-side clipboard version.
-     */
     fun sendClipboardText(
         identityJson: String,
         deviceName: String,
         groupId: Long,
         text: String,
-    ): Long = sendClipboardMessage(
-        identityJson = identityJson,
-        deviceName = deviceName,
-        groupId = groupId,
-        type = CLIPBOARD_TYPE_TEXT_ORI,
-        binaryData = text.toByteArray(Charsets.UTF_8),
-    )
+    ): Long = WeChatClipboardApi.sendClipboardText(identityJson, deviceName, groupId, text)
 
-    /** Sends a `ClipboardMsg` of any supported type (text/image/COS payload). */
     fun sendClipboardMessage(
         identityJson: String,
         deviceName: String,
@@ -276,418 +170,62 @@ object WeChatPairing {
         type: Int,
         binaryData: ByteArray,
         traceId: String = WeChatCodec.randomHex(8),
-    ): Long {
-        require(groupId != 0L) { text(R.string.wechat_error_empty_group, "Device group is empty") }
-        val identity = identity(identityJson, deviceName)
-        val request = WeChatCodec.encodeSendClipboardMessageRequest(
-            uin = identity.uin,
-            groupId = groupId,
-            type = type,
-            binaryData = binaryData,
-            traceId = traceId,
-        )
-        val response = api(
-            uin = identity.uin,
-            key = identity.sharedKey,
-            subCommand = 36,
-            body = request,
-            deviceInfo = identity.deviceInfo,
-            stamp = identity.stamp(),
-            task = 1,
-        )
-        val fields = WeChatCodec.fields(response)
-        val err = WeChatCodec.intField(fields, 1)
-        if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_clipboard_send, "Failed to send clipboard")))
-        return WeChatCodec.longField(fields, 2)
-    }
+    ): Long = WeChatClipboardApi.sendClipboardMessage(
+        identityJson, deviceName, groupId, type, binaryData, traceId,
+    )
 
-    /**
-     * Requests a short-lived COS upload target for clipboard data with
-     * `GetImeUploadCosReq` (4814/60). Clipboard uploads use uploadBiz
-     * `BizUserClipboardData (6)`, method 3, and a custom path extension.
-     */
     fun requestClipboardUpload(
         identityJson: String,
         deviceName: String,
         extension: String,
-    ): ClipUpload {
-        val identity = identity(identityJson, deviceName)
-        val ext = extension.trim().trimStart('.').takeIf { it.isNotEmpty() } ?: "bin"
-        val extString = JSONObject()
-            .put("log_fully_custom_path", "${System.currentTimeMillis()}.$ext")
-            .toString()
-        val request = WeChatCodec.concat(
-            WeChatCodec.number(1, CLIPBOARD_UPLOAD_BIZ),
-            WeChatCodec.blob(2, extString.toByteArray(Charsets.UTF_8)),
-            WeChatCodec.number(3, CLIPBOARD_UPLOAD_METHOD),
-        )
-        val response = api(
-            uin = identity.uin,
-            key = identity.sharedKey,
-            subCommand = 60,
-            body = request,
-            deviceInfo = identity.deviceInfo,
-            stamp = identity.stamp(),
-            task = 1,
-        )
-        val fields = WeChatCodec.fields(response)
-        val upload = ClipUpload(
-            bucket = WeChatCodec.stringField(fields, 1),
-            key = WeChatCodec.stringField(fields, 2),
-            region = WeChatCodec.stringField(fields, 3),
-            downloadUrl = WeChatCodec.stringField(fields, 4),
-            uploadUrl = WeChatCodec.stringField(fields, 5),
-            fileSizeLimitKB = WeChatCodec.longField(fields, 6),
-        )
-        if (upload.uploadUrl.isBlank() || upload.downloadUrl.isBlank()) {
-            throw IOException(
-                text(R.string.wechat_error_cos_upload, "Failed to get clipboard upload URL")
-            )
-        }
-        return upload
-    }
+    ): ClipUpload = WeChatClipboardApi.requestClipboardUpload(identityJson, deviceName, extension)
 
-    private fun parseClipboardMessage(bytes: ByteArray): ClipboardMessage {
-        val fields = WeChatCodec.fields(bytes)
-        return ClipboardMessage(
-            version = WeChatCodec.longField(fields, 1) ?: 0L,
-            type = WeChatCodec.intField(fields, 2),
-            data = WeChatCodec.stringField(fields, 3),
-            binaryData = WeChatCodec.one(fields, 6) ?: ByteArray(0),
-            extraInfo = WeChatCodec.one(fields, 8) ?: ByteArray(0),
-            fromUin = WeChatCodec.longField(fields, 7) ?: 0L,
-            expireAt = WeChatCodec.longField(fields, 4) ?: 0L,
-            expiration = WeChatCodec.longField(fields, 5) ?: 0L,
-            traceId = WeChatCodec.stringField(fields, 9),
-        )
-    }
+    fun parsePushClipboard(bytes: ByteArray): PushClipboard? =
+        WeChatClipboardApi.parsePushClipboard(bytes)
 
-    /** Parses the `PushClipboardMsg` payload (eventType 4): field 1 group, field 2 ClipboardMsg. */
-    fun parsePushClipboard(bytes: ByteArray): PushClipboard? = runCatching {
-        val fields = WeChatCodec.fields(bytes)
-        val message = WeChatCodec.one(fields, 2)?.let(::parseClipboardMessage) ?: return@runCatching null
-        PushClipboard(groupId = WeChatCodec.longField(fields, 1) ?: 0L, message = message)
-    }.getOrNull()
+    fun parsePushGroupFuncSwitch(bytes: ByteArray): PushGroupFuncSwitch? =
+        WeChatClipboardApi.parsePushGroupFuncSwitch(bytes)
 
-    /** Parses the `PushGroupFuncSwitch` payload (eventType 9). */
-    fun parsePushGroupFuncSwitch(bytes: ByteArray): PushGroupFuncSwitch? = runCatching {
-        val fields = WeChatCodec.fields(bytes)
-        val groupId = WeChatCodec.longField(fields, 1)
-        if (groupId <= 0L) return@runCatching null
-        PushGroupFuncSwitch(
-            groupId = groupId,
-            funcSwitch = WeChatCodec.longField(fields, 2),
-        )
-    }.getOrNull()
-
-    /**
-     * `SetGroupFuncSwitch` (4814/39): updates the group-wide feature switch
-     * bits shown on the official cross-device paste/sync page.
-     */
     fun setGroupFuncSwitch(
         identityJson: String,
         deviceName: String,
         groupId: Long,
         funcSwitch: Long,
-    ) {
-        require(groupId != 0L) { text(R.string.wechat_error_empty_group, "Device group is empty") }
-        val identity = identity(identityJson, deviceName)
-        val request = WeChatCodec.concat(
-            WeChatCodec.number(1, identity.uin),
-            WeChatCodec.number(2, 1),
-            WeChatCodec.number(3, groupId),
-            WeChatCodec.number(4, funcSwitch),
-        )
-        val response = api(
-            uin = identity.uin,
-            key = identity.sharedKey,
-            subCommand = 39,
-            body = request,
-            deviceInfo = identity.deviceInfo,
-            stamp = identity.stamp(),
-            task = 1,
-        )
-        val err = WeChatCodec.intField(WeChatCodec.fields(response), 1)
-        if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_update_switch, "Failed to update sync switch")))
-    }
+    ) = WeChatGroupApi.setGroupFuncSwitch(identityJson, deviceName, groupId, funcSwitch)
 
-    /** `UpdateDeviceInfo` (4814/79): rename this device or another group device. */
     fun updateDeviceRemarkName(
         identityJson: String,
         deviceName: String,
         targetUin: Long,
         remarkName: String,
-    ) {
-        require(targetUin != 0L) { text(R.string.wechat_error_invalid_device_uin, "Invalid device UIN") }
-        val name = remarkName.trim()
-        require(name.isNotEmpty()) {
-            text(R.string.wechat_error_device_name_empty, "Device name cannot be empty")
-        }
-        require(name.length <= 100) {
-            text(R.string.wechat_error_device_name_too_long, "Device name is too long")
-        }
-        val identity = identity(identityJson, deviceName)
-        val remarkEntry = WeChatCodec.concat(
-            WeChatCodec.number(1, targetUin),
-            WeChatCodec.blob(2, name.toByteArray(Charsets.UTF_8)),
-        )
-        val request = WeChatCodec.blob(3, remarkEntry)
-        val response = api(
-            uin = identity.uin,
-            key = identity.sharedKey,
-            subCommand = 79,
-            body = request,
-            deviceInfo = identity.deviceInfo,
-            stamp = identity.stamp(),
-            task = 1,
-        )
-        val fields = WeChatCodec.fields(response)
-        val err = WeChatCodec.intField(fields, 1)
-        if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_rename_device, "Failed to rename device")))
-    }
+    ) = WeChatGroupApi.updateDeviceRemarkName(identityJson, deviceName, targetUin, remarkName)
 
-    /** `Unbind` (4814/35): remove another device from the group. */
-    fun unbindDevice(
-        identityJson: String,
-        deviceName: String,
-        targetUin: Long,
-    ) {
-        require(targetUin != 0L) { text(R.string.wechat_error_invalid_device_uin, "Invalid device UIN") }
-        val identity = identity(identityJson, deviceName)
-        require(targetUin != identity.uin) {
-            text(R.string.wechat_error_cannot_unbind_self, "Cannot unlink this device")
-        }
-        val request = WeChatCodec.concat(
-            WeChatCodec.number(1, identity.uin),
-            WeChatCodec.number(2, 1),
-            WeChatCodec.number(3, targetUin),
-        )
-        api(
-            uin = identity.uin,
-            key = identity.sharedKey,
-            subCommand = 35,
-            body = request,
-            deviceInfo = identity.deviceInfo,
-            stamp = identity.stamp(),
-            task = 1,
-        )
-    }
+    fun unbindDevice(identityJson: String, deviceName: String, targetUin: Long) =
+        WeChatGroupApi.unbindDevice(identityJson, deviceName, targetUin)
 
-    /** `GetMatchCode` (4814/30): mint a six-digit code other devices can enter. */
-    fun createMatchCode(identityJson: String, deviceName: String): MatchCode {
-        val identity = identity(identityJson, deviceName)
-        val request = WeChatCodec.concat(
-            WeChatCodec.number(1, identity.uin),
-            WeChatCodec.number(2, 1),
-            WeChatCodec.blob(3, WeChatCodec.concat(WeChatCodec.blob(1, deviceName.toByteArray()), WeChatCodec.number(2, 1))),
-        )
-        val response = api(
-            uin = identity.uin,
-            key = identity.sharedKey,
-            subCommand = 30,
-            body = request,
-            deviceInfo = identity.deviceInfo,
-            stamp = identity.stamp(),
-            task = 1,
-        )
-        val fields = WeChatCodec.fields(response)
-        // 10001/10002 mean "code busy", keep the error code for the caller.
-        val err = WeChatCodec.intField(fields, 1)
-        require(err == 0) { mapError(err, text(R.string.wechat_error_create_match_code, "Failed to create match code")) }
-        val code = WeChatCodec.stringField(fields, 2)
-        require(code.isNotBlank()) {
-            text(
-                R.string.wechat_error_create_match_code_empty,
-                "Failed to create match code (empty response)",
-            )
-        }
-        return MatchCode(
-            code = code,
-            expireAt = WeChatCodec.longField(fields, 3),
-            expiration = WeChatCodec.longField(fields, 4),
-        )
-    }
+    fun createMatchCode(identityJson: String, deviceName: String): MatchCode =
+        WeChatGroupApi.createMatchCode(identityJson, deviceName)
 
-    /** `GetMatchCodeStatus` (4814/40): whether another device is trying to join. */
-    fun matchCodeStatus(identityJson: String, deviceName: String, selfCode: String): MatchCodeStatus {
-        val identity = identity(identityJson, deviceName)
-        val request = WeChatCodec.concat(
-            WeChatCodec.number(1, identity.uin),
-            WeChatCodec.number(2, 1),
-            WeChatCodec.blob(3, selfCode.toByteArray()),
-        )
-        val response = api(
-            uin = identity.uin,
-            key = identity.sharedKey,
-            subCommand = 40,
-            body = request,
-            deviceInfo = identity.deviceInfo,
-            stamp = identity.stamp(),
-            task = 1,
-        )
-        val fields = WeChatCodec.fields(response)
-        return MatchCodeStatus(
-            status = WeChatCodec.intField(fields, 1),
-            bindId = WeChatCodec.stringField(fields, 2),
-            peerName = WeChatCodec.one(fields, 4)?.let { WeChatCodec.fields(it) }?.let { WeChatCodec.stringField(it, 1) }.orEmpty(),
-            showReconfirm = WeChatCodec.intField(fields, 3) != 0,
-        )
-    }
+    fun matchCodeStatus(identityJson: String, deviceName: String, selfCode: String): MatchCodeStatus =
+        WeChatGroupApi.matchCodeStatus(identityJson, deviceName, selfCode)
 
-    /**
-     * `RealBindMatchCode` (4814/32): accept a join request. Returns the group id
-     * that the engine needs, or throws with the server error.
-     */
-    fun realBind(identityJson: String, deviceName: String, bindId: String): Long {
-        val identity = identity(identityJson, deviceName)
-        val request = WeChatCodec.concat(
-            WeChatCodec.number(1, identity.uin),
-            WeChatCodec.number(2, 1),
-            WeChatCodec.blob(3, bindId.toByteArray()),
-        )
-        val response = api(
-            uin = identity.uin,
-            key = identity.sharedKey,
-            subCommand = 32,
-            body = request,
-            deviceInfo = identity.deviceInfo,
-            stamp = identity.stamp(),
-            task = 1,
-        )
-        val fields = WeChatCodec.fields(response)
-        val err = WeChatCodec.intField(fields, 1)
-        require(err == 0) { mapError(err, text(R.string.wechat_error_confirm_link, "Failed to confirm link")) }
-        return WeChatCodec.longField(fields, 2)
-    }
+    fun realBind(identityJson: String, deviceName: String, bindId: String): Long =
+        WeChatGroupApi.realBind(identityJson, deviceName, bindId)
 
-    /** `ReleaseMatchCodeOrBind` (4814/33): drop a generated code or pending bind. */
-    fun releaseMatchCode(identityJson: String, deviceName: String, selfCode: String, bindId: String) {
-        val identity = identity(identityJson, deviceName)
-        val request = WeChatCodec.concat(
-            WeChatCodec.number(1, identity.uin),
-            WeChatCodec.number(2, 1),
-            WeChatCodec.blob(3, selfCode.toByteArray()),
-            WeChatCodec.blob(4, bindId.toByteArray()),
-        )
-        runCatching {
-            api(
-                uin = identity.uin,
-                key = identity.sharedKey,
-                subCommand = 33,
-                body = request,
-                deviceInfo = identity.deviceInfo,
-                stamp = identity.stamp(),
-                task = 1,
-            )
-        }
-    }
+    fun releaseMatchCode(identityJson: String, deviceName: String, selfCode: String, bindId: String) =
+        WeChatGroupApi.releaseMatchCode(identityJson, deviceName, selfCode, bindId)
 
-    /** `SyncUserWord` (4814/94): the personal dictionary as the official app shows it. */
-    fun fetchUserWords(identityJson: String, deviceName: String): UserWords {
-        val identity = identity(identityJson, deviceName)
-        val response = api(
-            uin = identity.uin,
-            key = identity.sharedKey,
-            subCommand = 94,
-            body = ByteArray(0),
-            deviceInfo = identity.deviceInfo,
-            stamp = identity.stamp(),
-            task = 1,
-        )
-        val fields = WeChatCodec.fields(response)
-        val err = WeChatCodec.intField(fields, 1)
-        if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_fetch_words, "Failed to fetch personal dictionary")))
-        fun parse(list: List<ByteArray>?, source: UserWordSource): List<UserWord> =
-            list.orEmpty().mapNotNull { bytes ->
-                val entry = WeChatCodec.fields(bytes)
-                val word = WeChatCodec.stringField(entry, 1).trim()
-                if (word.isEmpty()) return@mapNotNull null
-                UserWord(
-                    word = word,
-                    freq = WeChatCodec.intField(entry, 3),
-                    firstAddTs = WeChatCodec.longField(entry, 7),
-                    source = source,
-                )
-            }
-        val seen = HashSet<String>()
-        val words = (parse(fields[2], UserWordSource.MANUAL) +
-            parse(fields[3], UserWordSource.AUTO))
-            .filter { seen.add(it.word) }
-            .sortedByDescending { wordTime(it.firstAddTs) }
-        val capacity = WeChatCodec.intField(fields, 4).takeIf { it > 0 } ?: DEFAULT_USER_WORD_CAPACITY
-        return UserWords(words = words, capacity = capacity)
-    }
+    fun fetchUserWords(identityJson: String, deviceName: String): UserWords =
+        WeChatDictionaryApi.fetchUserWords(identityJson, deviceName)
 
-    /** `AddUserWord` (4814/92): add a manually created word. */
-    fun addUserWord(identityJson: String, deviceName: String, word: String) {
-        val value = word.trim()
-        require(value.isNotEmpty()) { text(R.string.wechat_error_word_empty, "Word cannot be empty") }
-        val identity = identity(identityJson, deviceName)
-        val request = WeChatCodec.blob(1, value.toByteArray(Charsets.UTF_8))
-        val response = api(
-            uin = identity.uin,
-            key = identity.sharedKey,
-            subCommand = 92,
-            body = request,
-            deviceInfo = identity.deviceInfo,
-            stamp = identity.stamp(),
-            task = 1,
-        )
-        val err = WeChatCodec.intField(WeChatCodec.fields(response), 1)
-        if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_add_word, "Failed to add word")))
-    }
+    fun addUserWord(identityJson: String, deviceName: String, word: String) =
+        WeChatDictionaryApi.addUserWord(identityJson, deviceName, word)
 
-    /** `DelUserWord` (4814/93): delete a personal-dictionary entry. */
-    fun deleteUserWord(identityJson: String, deviceName: String, word: String) {
-        val value = word.trim()
-        require(value.isNotEmpty()) { text(R.string.wechat_error_word_empty, "Word cannot be empty") }
-        val identity = identity(identityJson, deviceName)
-        val request = WeChatCodec.blob(1, value.toByteArray(Charsets.UTF_8))
-        val response = api(
-            uin = identity.uin,
-            key = identity.sharedKey,
-            subCommand = 93,
-            body = request,
-            deviceInfo = identity.deviceInfo,
-            stamp = identity.stamp(),
-            task = 1,
-        )
-        val err = WeChatCodec.intField(WeChatCodec.fields(response), 1)
-        if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_delete_word, "Failed to delete word")))
-    }
+    fun deleteUserWord(identityJson: String, deviceName: String, word: String) =
+        WeChatDictionaryApi.deleteUserWord(identityJson, deviceName, word)
 
-    /** `UpdateUserWord` (4814/99): rename an existing entry. */
-    fun updateUserWord(
-        identityJson: String,
-        deviceName: String,
-        oldWord: String,
-        newWord: String,
-    ) {
-        val oldValue = oldWord.trim()
-        val newValue = newWord.trim()
-        require(oldValue.isNotEmpty() && newValue.isNotEmpty()) {
-            text(R.string.wechat_error_word_empty, "Word cannot be empty")
-        }
-        val identity = identity(identityJson, deviceName)
-        val request = WeChatCodec.concat(
-            WeChatCodec.blob(1, oldValue.toByteArray(Charsets.UTF_8)),
-            WeChatCodec.blob(2, newValue.toByteArray(Charsets.UTF_8)),
-        )
-        val response = api(
-            uin = identity.uin,
-            key = identity.sharedKey,
-            subCommand = 99,
-            body = request,
-            deviceInfo = identity.deviceInfo,
-            stamp = identity.stamp(),
-            task = 1,
-        )
-        val err = WeChatCodec.intField(WeChatCodec.fields(response), 1)
-        if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_update_word, "Failed to update word")))
-    }
-
-    private fun wordTime(ts: Long): Long =
-        if (ts in 1 until 100_000_000_000L) ts * 1000L else ts
+    fun updateUserWord(identityJson: String, deviceName: String, oldWord: String, newWord: String) =
+        WeChatDictionaryApi.updateUserWord(identityJson, deviceName, oldWord, newWord)
 
     /** Joins a device group using a six-digit code (identity registration/pairing in [WeChatIdentityManager]). */
     fun pair(code: String, deviceName: String, existingIdentity: String? = null): Result =
@@ -707,7 +245,7 @@ object WeChatPairing {
         )
 
     /** Human-readable message for the server's device-sync error codes. */
-    private fun mapError(code: Int, prefix: String): String {
+    internal fun mapError(code: Int, prefix: String): String {
         val reason = when (code) {
             10001 -> text(R.string.wechat_error_match_code_expired, "Match code expired")
             10002, 10011 -> text(

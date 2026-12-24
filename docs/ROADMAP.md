@@ -70,8 +70,9 @@
   - 验收：Gboard hook 注册、组合状态更新、候选发布边界清晰，真机输入回归通过。
 - [ ] **拆 `jinterop.c` 为真实编译单元**：把 `fake_jni_table.h`/`daemon_protocol.h` 的静态包含块整理为独立 `.c` + 内部头文件（共享状态用明确结构/接口），目标 `jinterop.c` < 1500 行。
   - 验收：CMake 多文件编译通过，native 测试与真机引擎启动正常。
-- [ ] **继续收敛 `ClipboardSync`/`WeChatPairing`**：分别把同步编排、4814 各业务 API 按组/剪贴板/词库拆分，目标单文件 < 600 行。
+- [x] **拆 `WeChatPairing` 业务 API**：4814 业务 API 按组/剪贴板/个人词库拆到 `WeChatGroupApi`/`WeChatClipboardApi`/`WeChatDictionaryApi`；`WeChatPairing` 缩到 343 行，只保留协议模型、身份解析、API 传输与 facade。
   - 验收：协议 fixture 与状态机单测全部保持通过。
+- [ ] **继续收敛 `ClipboardSync`**：当前 981 行，核心状态/媒体/存储已拆出；剩余发送/接收编排与剪贴板应用仍集中，继续拆需先补设备输入回归，暂按“避免过度碎片化”保留。
 
 ### 5D 质量门禁与仓库收尾
 
