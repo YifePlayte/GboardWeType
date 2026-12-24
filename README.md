@@ -87,6 +87,7 @@ apksigner verify --print-certs app/build/outputs/apk/release/GboardWeType-*.apk
 
 ## 上游与许可
 
+- 本项目以 **GPL-3.0** 发布，完整条款见 `LICENSE`。
 - fake-JNI harness / 引擎补丁思路来自 [yu1745/wetype-ime-linux](https://github.com/yu1745/wetype-ime-linux)
-  与 [zhl-HFUT/vtype-linux](https://github.com/zhl-HFUT/vtype-linux)（GPL-3.0）。
+  与 [zhl-HFUT/vtype-linux](https://github.com/zhl-HFUT/vtype-linux)（均为 GPL-3.0）。
 - 其余代码为本项目实现。
