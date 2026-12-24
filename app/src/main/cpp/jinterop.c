@@ -9,7 +9,7 @@
  *    按函数名挂载，不手写数字
  * 对象回收：真实 Android 上这些对象是 local ref，native 调用返回后由 GC 回收；
  * 这里没有 GC，用「登记 + 宽限期回收」模拟（详见 reg_* 注释），否则每次
- * 按键请求泄漏 ~1-2MB（候选对象 + 回调路径对象），见 scripts/test_memory_leak.py */
+ * 按键请求泄漏 ~1-2MB（候选对象 + 回调路径对象），回收与队列测试见 scripts/test_native.sh */
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>

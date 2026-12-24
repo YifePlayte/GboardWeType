@@ -1120,4 +1120,4 @@ harness 的 `t9_group('2'..'9')`，删除 Kotlin `t9Letter` 的 `else -> 'a'` �
   4.0.2 统一身份下服务端同时接受引擎登录（field3=0）与 scene=1 的 `api_v2`。
   旧宿主网络桥已删除；当前仅保留 `WeTypePush` + 最小 `com.tencent.wetap.business` ABI，
   用于在 Gboard 进程内接收官方 wetap 推送。
-- 详细 设备A/设备B 验证与升级重导流程见 `docs/PLAN.md` 文末「身份全部统一与移除宿主网络桥」。
+- 详细 设备A/设备B 验证与升级重导流程见 `docs/history/PLAN.md` 文末「身份全部统一与移除宿主网络桥」。

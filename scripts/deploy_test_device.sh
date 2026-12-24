@@ -43,6 +43,7 @@ sqlite3 "$TMP" "
 insert or replace into modules(module_pkg_name, apk_path) values('$PKG', '$APK_PATH');
 insert or replace into modules_state(module_pkg_name, user_id, enabled, scope_request_blocked) values('$PKG', 0, 1, 0);
 insert or replace into scope(module_pkg_name, app_pkg_name, user_id) values('$PKG', 'com.google.android.inputmethod.latin', 0);
+-- Remove legacy GboardCloudPinyin module config if present.
 delete from modules where module_pkg_name='com.yifeplayte.gboardcloudpinyin';
 delete from modules_state where module_pkg_name='com.yifeplayte.gboardcloudpinyin';
 delete from scope where module_pkg_name='com.yifeplayte.gboardcloudpinyin';

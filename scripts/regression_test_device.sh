@@ -2,6 +2,7 @@
 # TEST-ONLY device regression guardrail for GboardWeType.
 # Exercises: install -> module UI smoke -> official APK import -> Gboard engine start
 # -> clear import cleanup -> restore original IME. Targets a disposable device only.
+# Keyboard coordinates/resolution checks below target the reference 1200x2608 test profile.
 # Usage: CONFIRM_TEST_DEVICE=1 DEVICE_SERIAL=<serial> ./scripts/regression_test_device.sh [--no-build]
 set -euo pipefail
 

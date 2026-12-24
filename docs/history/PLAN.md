@@ -202,7 +202,7 @@
   原生与微信输入法 4.0.2：官方 `DeleteHandle` 在无待选输入时走
   `DELETE_TYPE_EDIT_TEXT`），模块只清 `associationVisible`/本地联想状态并
   `clearAssociations()` 隐藏联想条，然后把按键放行给 Gboard 原生处理，不再
-  消费删除键；详见 `docs/ENGINE_CONTRACT.md` 第 22 节。
+  消费删除键；详见 `docs/history/ENGINE_CONTRACT.md` 第 22 节。
 - **组合中标点**：动作码从 Gboard 键码表解析（`PLAIN_TEXT` / `ALPHABET`，
   `GboardActions`），文本经 `GboardPunctuation`（运行时读取 Gboard 的
   `AbstractHmmChineseDecodeProcessor.C`、`leg.a`、`lei.a` 表）转换后，在组合中
@@ -372,7 +372,7 @@
 
 ## 待办
 
-0. 引擎契约与差距见 `docs/ENGINE_CONTRACT.md`（18.8.4 反编译）；优先级最高的
+0. 引擎契约与差距见 `docs/history/ENGINE_CONTRACT.md`（18.8.4 反编译）；优先级最高的
    差距是“选中未上屏的撤销栈”和预测上下文。
 1. 测试环境 `force-stop` 后 Gboard 子类型会回 9 键，可考虑自动切回 26 键。
 2. 滑行：已接入 Gboard 原生手势解码（`GESTURE_FINISH` + `HmmGestureDecoder` 的
@@ -717,7 +717,7 @@ python3 scripts/prepare_engine.py --engine-version 4.0.2 /path/to/apk
 - **协议与桥接**：`WeChatPairing` 扩展 `4814/79` 设备改名、`4814/35` 解除设备、
   `4814/92/93/99` 词库增删改；`WeTypeKernel`/`EngineDaemon`/`jinterop.c` 扩展
   常用语分页读取与 `HOTWSET`（含 `words=null` 删除），字段以十六进制传输以保留
-  换行/特殊字符。详见 `docs/ENGINE_CONTRACT.md` 第 20 节。
+  换行/特殊字符。详见 `docs/history/ENGINE_CONTRACT.md` 第 20 节。
 - **实测验收（设备A）**：设备组页面设备列表/本机改名（后恢复）/匹配码正常；
   个人词库新增、重复校验、编辑、删除、20 字校验与来源显示通过；常用语列表、
   自定义/自动输入码新增、编辑、置顶/取消置顶、删除、空/重复/短输入码校验通过。
@@ -785,7 +785,7 @@ python3 scripts/prepare_engine.py --engine-version 4.0.2 /path/to/apk
   Gboard 原生（关闭内核）同样得到「测」且候选条清空。
 - 修复：`WeTypeKernel.dispatchShellKeyInner` 的无组合 `KEYCODE_DEL` 分支改为
   清本地联想状态并 `clearAssociations()` 后放行按键，不再消费删除键；有组合时
-  保持 `drop_last` 编辑栈撤销。详见 `docs/ENGINE_CONTRACT.md` 第 22 节。
+  保持 `drop_last` 编辑栈撤销。详见 `docs/history/ENGINE_CONTRACT.md` 第 22 节。
 - 实测（设备A，APK `20261216121700`）：联想条可见按一次删除 → 文本「测」、
   候选条清空；回归 `ceshi` 删除 → `cesh`，短选「测试」后删除 → 恢复
   `ce shi yi x`；已 `install -r` 设备B。
