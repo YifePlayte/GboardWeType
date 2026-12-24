@@ -5,7 +5,6 @@ import android.content.Context
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
-import android.view.inputmethod.InputConnection
 import com.yifeplayte.gboardwetype.hook.hooks.BaseHook
 import com.yifeplayte.gboardwetype.hook.utils.DexKitCache
 import com.yifeplayte.gboardwetype.hook.utils.GboardCompatibility
@@ -13,13 +12,8 @@ import com.yifeplayte.gboardwetype.hook.utils.GboardRefs
 import com.yifeplayte.gboardwetype.hook.utils.Log
 import com.yifeplayte.gboardwetype.hook.utils.ModuleApk
 import com.yifeplayte.gboardwetype.hook.utils.XSharedPreferences
-import com.yifeplayte.gboardwetype.engine.EngineBatch
 import com.yifeplayte.gboardwetype.engine.EngineDaemon
 import com.yifeplayte.gboardwetype.engine.EngineGuest
-import com.yifeplayte.gboardwetype.engine.EngineInputContext
-import com.yifeplayte.gboardwetype.engine.EngineSelectResult
-import com.yifeplayte.gboardwetype.engine.FuzzyPinyinConfig
-import com.yifeplayte.gboardwetype.engine.EngineSessionProfile
 import com.yifeplayte.gboardwetype.engine.PinyinEngine
 import com.yifeplayte.gboardwetype.engine.RuntimeDiagnostics
 import com.yifeplayte.gboardwetype.engine.WeTypeCos
@@ -36,8 +30,6 @@ import org.json.JSONObject
 import io.github.lingqiqi5211.ezhooktool.xposed.EzXposed
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHook
 import java.io.File
-import java.lang.reflect.Field
-import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.Volatile
@@ -63,17 +55,9 @@ object WeTypeKernel : BaseHook() {
     private const val SEQ_MARKER = WeTypeCandidateRenderer.SEQ_MARKER
     private const val READING_MARKER = WeTypeCandidateRenderer.READING_MARKER
     private const val ENGINE_LOG_SWITCH = "enable_engine_log"
-    private const val DOUBLE_SPACE_PERIOD_SWITCH = "enable_double_tap_space"
-    private const val DOUBLE_SPACE_PERIOD_MILLIS = 400L
-    private const val ASSOCIATION_SWITCH = WeTypeEngineConfig.ASSOCIATION_SWITCH
     private const val IDENTITY_KEY = "wechat_identity"
     private const val SNAPSHOT_TOKEN_KEY = EngineProtocol.TOKEN_KEY
     private const val MODULE_PACKAGE = "com.yifeplayte.gboardwetype"
-    private const val MIN_INPUT_LENGTH = 1
-    private const val ENGINE_RETRY_MILLIS = 30_000L
-    @Volatile
-    private var lastSpaceTapAt = 0L
-
     private val installed = AtomicBoolean(false)
     private val hookFailures = LinkedHashSet<String>()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -82,7 +66,9 @@ object WeTypeKernel : BaseHook() {
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "GboardWeTypeCloud").apply { isDaemon = true }
     }
-    private val engineLock = Object()
+
+    @Volatile
+    private var controller: WeTypeCompositionController? = null
 
     @Volatile
     private var engine: PinyinEngine? = null
@@ -97,70 +83,11 @@ object WeTypeKernel : BaseHook() {
     @Volatile
     private var imeService: InputMethodService? = null
 
-    @Volatile
-    private var lastReading: String? = null
-
-    @Volatile
-    private var t9Mode = false
-
-    /** Mirrors WeType hardware.i.b(): true after a physical hardware key event. */
-    @Volatile
-    private var hardwareKeyboardMode = false
-
-    @Volatile
-    private var engineReading: String = ""
-
-    @Volatile
-    private var engineBatch: EngineBatch? = null
-
-    @Volatile
-    private var selectIndices: Map<String, Int> = emptyMap()
-
-    /** Input letters each candidate covers; a short pick keeps the rest composing. */
-    @Volatile
-    private var selectCovers: Map<String, Int> = emptyMap()
-
-    @Volatile
-    private var associationIndices: Map<String, Int> = emptyMap()
-
-    /** True while the next-word association strip is visible. */
-    @Volatile
-    private var associationVisible = false
-
-    /** Bumped on every association render/hide so stale cloud results are dropped. */
-    @Volatile
-    private var associationEpoch = 0
-
-    /** More-candidates pagination state (generation/end/pending demand). */
-    private val paging = WeTypeCandidatePaging()
-
     /** Page index before `eve.dl`, used to ignore no-op re-applies after append. */
     private val dlOldPage = ThreadLocal<Int>()
 
-    /** Own composition state: raw input buffer, layout mode and last engine batch. */
-    private val shell = WeTypeShellState()
-
-    private val pipeline = WeTypeCompositionPipeline(
-        mainExecutor = Executor { command -> mainHandler.post(command) },
-        engineProvider = { engine },
-        shellGeneration = { shell.generation.get() },
-        onRemaining = { batch ->
-            shell.batch = batch
-            setShellComposing(shell.display())
-            pushShellSyllables(batch)
-            pushShellCandidates()
-        },
-        onAssociation = { batch -> showAssociation(batch) },
-        onCommitted = { commit ->
-            Log.i("WeType shell committed ${commit.word} (index=${commit.index})")
-        },
-    )
-
     @Volatile
     private var subtypeLanguage: String = ""
-
-    @Volatile
-    private var engineRetryAt = 0L
 
     @Volatile
     private var engineReceiver: BroadcastReceiver? = null
@@ -170,10 +97,6 @@ object WeTypeKernel : BaseHook() {
 
     @Volatile
     private var cloudRuntime: WeTypeCloudRuntime? = null
-
-    /** True while committing a candidate we selected ourselves (skip substitution). */
-    @Volatile
-    private var committingOurSelection = false
 
     override fun hook() {
         if (!installed.compareAndSet(false, true)) return
@@ -226,8 +149,9 @@ object WeTypeKernel : BaseHook() {
         weTypeEngine = null
         refs = null
         imeService = null
+        controller?.close()
+        controller = null
         executor.shutdownNow()
-        pipeline.close()
         runCatching { activeEngine?.stop() }
             .onFailure { Log.w("WeType engine stop failed", it) }
         Log.i("WeType kernel released: $reason")
@@ -279,6 +203,16 @@ object WeTypeKernel : BaseHook() {
             return
         }
         this.refs = refs
+        controller = WeTypeCompositionController(
+            mainHandler = mainHandler,
+            backgroundExecutor = executor,
+            editorHost = editorHost,
+            candidateHost = candidateHost,
+            refsProvider = { this.refs },
+            imeServiceProvider = { imeService },
+            engineProvider = { engine },
+            weTypeEngineProvider = { weTypeEngine },
+        )
         val moduleApk = ModuleApk.locate()
         if (moduleApk == null) {
             Log.lsposedError("Cannot locate the module APK in Gboard")
@@ -302,12 +236,12 @@ object WeTypeKernel : BaseHook() {
             )
             engine = daemon
             weTypeEngine = daemon
-            applyEngineSwitches(daemon)
+            controller?.applyEngineSwitches(daemon)
             daemon.candidateEventSink = { input, known ->
-                mainHandler.post { onEngineCandidateEvent(input, known) }
+                mainHandler.post { controller?.onEngineCandidateEvent(input, known) }
             }
             daemon.cloudEventSink = {
-                mainHandler.post { onEngineCloudEvent() }
+                mainHandler.post { controller?.onEngineCloudEvent() }
             }
             WeTypeCos.bind(daemon)
             engineReceiver ?: run {
@@ -504,7 +438,7 @@ object WeTypeKernel : BaseHook() {
                     after { param ->
                         val subtype = param.args[0] as? android.view.inputmethod.InputMethodSubtype
                         subtypeLanguage = runCatching { subtype?.languageTag }.getOrNull().orEmpty()
-                        mainHandler.post { onInputSessionEnded("subtypeChanged") }
+                        mainHandler.post { controller?.onInputSessionEnded("subtypeChanged") }
                     }
                 }
         }.onFailure { hookFailure("subtype", it) }
@@ -514,7 +448,7 @@ object WeTypeKernel : BaseHook() {
                 .getDeclaredMethod("onWindowHidden")
                 .apply { isAccessible = true }
                 .createHook {
-                    after { onInputSessionEnded("windowHidden") }
+                    after { controller?.onInputSessionEnded("windowHidden") }
                 }
         }.onFailure { hookFailure("window hidden", it) }
 
@@ -539,10 +473,7 @@ object WeTypeKernel : BaseHook() {
                 )
                 .apply { isAccessible = true }
                 .createHook {
-                    after {
-                        hardwareKeyboardMode = false
-                        engine?.let { applyEngineSwitches(it) }
-                    }
+                    after { controller?.onConfigurationChanged() }
                 }
         }.onFailure { hookFailure("configuration change", it) }
 
@@ -555,14 +486,7 @@ object WeTypeKernel : BaseHook() {
                             .let(WeTypeShellFormatter::normalize)
                         val t9 = param.thisObject.javaClass.name
                             .endsWith("HmmPinyinT9DecodeProcessor")
-                        if (t9 != t9Mode) {
-                            t9Mode = t9
-                            Log.i("WeType T9 mode=$t9")
-                        }
-                        if (reading != lastReading) {
-                            lastReading = reading
-                            if (reading.isEmpty()) clearLocalState()
-                        }
+                        controller?.onReadingText(reading, t9)
                     }
                 }
         }.onFailure { hookFailure("reading text", it) }
@@ -575,9 +499,9 @@ object WeTypeKernel : BaseHook() {
             m.createHook {
                 before { param ->
                     val list = param.args[0] as? List<*> ?: return@before
-                    val controller = param.thisObject ?: return@before
-                    val info = WeTypeCandidateRenderer.candidateViewHolderInfo(controller.javaClass)
-                    val holder = runCatching { info.first.firstOrNull()?.get(controller) }
+                    val viewController = param.thisObject ?: return@before
+                    val info = WeTypeCandidateRenderer.candidateViewHolderInfo(viewController.javaClass)
+                    val holder = runCatching { info.first.firstOrNull()?.get(viewController) }
                         .getOrNull() as? android.view.View
                     candidateHost.setCandidateTopHolder(holder)
                     // 非空候选需要手动显示 holder（直接走 consumer 绕过了
@@ -589,20 +513,11 @@ object WeTypeKernel : BaseHook() {
                         holder?.visibility = android.view.View.VISIBLE
                     } else {
                         runCatching {
-                            controller.javaClass.getMethod("q").invoke(controller)
+                            viewController.javaClass.getMethod("q").invoke(viewController)
                         }.onFailure { Log.w("WeType hide candidates failed", it) }
                     }
-                    if (!candidateHost.isOwnList(list)) {
-                        if (associationVisible) {
-                            // Gboard cleared/replaced the candidate view on its
-                            // own (e.g. after committing); the association is no
-                            // longer displayed.
-                            associationVisible = false
-                            associationIndices = emptyMap()
-                            associationEpoch++
-                        }
-                        return@before
-                    }
+                    val current = controller ?: return@before
+                    if (!current.onCandidateViewBefore(list)) return@before
                     // Gboard's DualCandidatesViewController.f() appends a
                     // candidate list: the fixed top strip takes the first
                     // entries and the rest is appended to the pageable
@@ -610,7 +525,7 @@ object WeTypeKernel : BaseHook() {
                     // refresh (new key, syllable hint, cloud update,
                     // association) replaces instead of stacking old pages.
                     val holders = info.first.mapNotNull { f ->
-                        runCatching { f.get(controller) }.getOrNull()
+                        runCatching { f.get(viewController) }.getOrNull()
                     }
                     candidateHost.setPageableHolder(
                         holders.firstOrNull {
@@ -652,7 +567,8 @@ object WeTypeKernel : BaseHook() {
                     if (softKey?.code == refs.actions["READING_TEXT_SELECT"]) {
                         Log.i("WeType shell reading key via b")
                         val consumed = isChineseInput() &&
-                            XSharedPreferences.getBoolean(key, true) && dispatchShellKey(softKey)
+                            XSharedPreferences.getBoolean(key, true) &&
+                            controller?.dispatchShellKey(softKey) == true
                         if (consumed) true else chain.proceed()
                     } else {
                         chain.proceed()
@@ -672,12 +588,7 @@ object WeTypeKernel : BaseHook() {
                     val event = param.args.firstOrNull()
                     val clearAll = refs.actions["CLEAR_ALL"]
                     if (eventCodeOf(event) == clearAll && isChineseInput()) {
-                        mainHandler.post {
-                            if (shell.hasComposition()) {
-                                Log.i("WeType clear all")
-                                clearShellComposition()
-                            }
-                        }
+                        mainHandler.post { controller?.onClearAll() }
                     }
                 }
             }
@@ -706,7 +617,7 @@ object WeTypeKernel : BaseHook() {
                         val letters = extractHmmGestureLetters(chain.thisObject)
                         if (letters.isNotEmpty() && isChineseInput()) {
                             Log.i("WeType native gesture letters=$letters")
-                            mainHandler.post { startGlideComposition(letters) }
+                            mainHandler.post { controller?.startGlideComposition(letters) }
                         }
                     }
                     result
@@ -734,11 +645,11 @@ object WeTypeKernel : BaseHook() {
                     ) {
                         val word = WeTypeCandidateRenderer.text(currentRefs, candidate)
                         if (!word.isNullOrEmpty()) {
-                            handleCandidateRemoved(word)
+                            controller?.handleCandidateRemoved(word)
                         }
                         return@intercept true
                     }
-                    val consumed = candidate != null && handleReadingCandidate(candidate)
+                    val consumed = candidate != null && controller?.handleReadingCandidate(candidate) == true
                     if (consumed) true else chain.proceed()
                 }
             }
@@ -792,17 +703,10 @@ object WeTypeKernel : BaseHook() {
         refs.methodBuildCandidateEvent.createHook {
             before { param ->
                 if (!XSharedPreferences.getBoolean(key, true)) return@before
-                val reading = lastReading
-                    ?.takeIf { it.length >= MIN_INPUT_LENGTH }
-                    ?: return@before
-                val batch = fetch(reading) ?: return@before
-                if (batch.isEmpty) return@before
-                val built = buildList(refs, batch) ?: return@before
-                val first = built.first()
-                val hasNext = built.size > 6
-                param.args[0] = built
-                param.args[1] = first
-                param.args[2] = hasNext
+                val args = controller?.buildCandidateEventArgs() ?: return@before
+                param.args[0] = args[0]
+                param.args[1] = args[1]
+                param.args[2] = args[2]
             }
         }
 
@@ -815,25 +719,8 @@ object WeTypeKernel : BaseHook() {
             refs.methodCommit.createHook {
                 before { param ->
                     val text = param.args[0] as? CharSequence ?: return@before
-                    val reading = lastReading ?: return@before
-                    if (reading.isEmpty()) return@before
-                    if (committingOurSelection) return@before
-                    val batch = engineBatch ?: return@before
-                    val first = batch.words.firstOrNull() ?: return@before
-                    if (text.toString() == first) return@before
-                    param.args[0] = first
-                    val index = selectIndices[first] ?: batch.indices.firstOrNull() ?: 0
-                    Log.i("WeType space commit replaced \"$text\" -> $first (index=$index)")
-                    executor.execute {
-                        if (isNewComposition(reading)) return@execute
-                        runCatching { engine?.select(index) }
-                        val association = runCatching { engine?.association() }.getOrNull()
-                        if (association != null && !association.isEmpty) {
-                            mainHandler.post {
-                                if (!isNewComposition(reading)) showAssociation(association)
-                            }
-                        }
-                    }
+                    val replacement = controller?.replaceSpaceCommitText(text) ?: return@before
+                    param.args[0] = replacement
                 }
             }
         }.onFailure { hookFailure("commit", it) }
@@ -845,53 +732,33 @@ object WeTypeKernel : BaseHook() {
                 if (!commit) return@before
                 val marker = WeTypeCandidateRenderer.description(refs, candidate) ?: return@before
                 if (marker == READING_MARKER) {
-                    if (handleReadingCandidate(candidate)) param.result = true
+                    if (controller?.handleReadingCandidate(candidate) == true) param.result = true
                     return@before
                 }
                 if (marker != KERNEL_MARKER && marker != SEQ_MARKER) return@before
                 val word = WeTypeCandidateRenderer.text(refs, candidate) ?: return@before
-                val reading = lastReading.orEmpty()
-                val index = if (marker == SEQ_MARKER) {
-                    associationIndices[word]
-                } else {
-                    selectIndices[word]
-                }
-                if (isChineseInput() && (shell.buffer.isNotEmpty() || marker == SEQ_MARKER)) {
-                    val withComposition = shell.buffer.isNotEmpty()
-                    pipeline.postAfterFeeds {
-                        commitShell(withComposition, word, index)
-                    }
+                val current = controller ?: return@before
+                val plan = current.planCandidateSelection(marker, word)
+                if (isChineseInput() && plan.inComposition) {
+                    current.commitSelectedInComposition(word, plan.index)
                     param.result = true
                     return@before
                 }
                 runCatching {
-                    committingOurSelection = true
+                    current.beginExternalCommit()
                     try {
-                        refs.methodCommit.invoke(param.thisObject, word, reading, 3, true)
+                        refs.methodCommit.invoke(param.thisObject, word, plan.reading, 3, true)
                     } finally {
-                        committingOurSelection = false
+                        current.endExternalCommit()
                     }
-                    val afterCommitContext = captureInputContext(0)
-                    if ((marker == KERNEL_MARKER || marker == SEQ_MARKER) && index != null) {
-                        executor.execute {
-                            // The composition is being cleared right after the
-                            // commit; only a *new* reading means the suggestion is
-                            // already stale.
-                            if (isNewComposition(reading)) return@execute
-                            afterCommitContext?.let { engine?.setInputContext(it) }
-                            val ok = runCatching { engine?.select(index) }.getOrDefault(false)
-                            Log.i("WeType association select index=$index ok=$ok")
-                            val batch = runCatching { engine?.association() }.getOrNull()
-                            if (batch != null && !batch.isEmpty) {
-                                Log.i("WeType association -> ${batch.words}")
-                                mainHandler.post {
-                                    if (!isNewComposition(reading)) showAssociation(batch)
-                                }
-                            }
-                        }
-                    }
-                    clearLocalState()
-                    Log.i("WeType committed $word ($marker, index=$index)")
+                    val afterCommitContext = current.captureInputContext(0)
+                    current.completeExternalCommit(
+                        marker = marker,
+                        word = word,
+                        reading = plan.reading,
+                        index = plan.index,
+                        afterCommitContext = afterCommitContext,
+                    )
                 }.onFailure { Log.w("WeType commit failed", it) }
                 param.result = true
             }
@@ -910,7 +777,7 @@ object WeTypeKernel : BaseHook() {
                     val candidate = chain.args.getOrNull(0)
                     val selected = chain.args.getOrNull(1) as? Boolean ?: false
                     val handled = selected && candidate != null &&
-                        runCatching { handleReadingCandidate(candidate) }.getOrDefault(false)
+                        runCatching { controller?.handleReadingCandidate(candidate) == true }.getOrDefault(false)
                     if (handled) true else chain.proceed()
                 }
             }
@@ -920,14 +787,16 @@ object WeTypeKernel : BaseHook() {
         // uncommitted composition instead of letting it survive a keyboard hide.
         runCatching {
             refs.methodFinishInputView?.createHook {
-                before { onInputSessionEnded("finishInputView") }
+                before { controller?.onInputSessionEnded("finishInputView") }
             }
             refs.methodFinishInput?.createHook {
-                before { onInputSessionEnded("finishInput") }
+                before { controller?.onInputSessionEnded("finishInput") }
             }
             refs.methodStartInputView?.createHook {
                 before { param ->
-                    onInputSessionStarted(param.args.getOrNull(0) as? android.view.inputmethod.EditorInfo)
+                    controller?.onInputSessionStarted(
+                        param.args.getOrNull(0) as? android.view.inputmethod.EditorInfo
+                    )
                 }
             }
         }.onFailure { hookFailure("input lifecycle", it) }
@@ -939,10 +808,7 @@ object WeTypeKernel : BaseHook() {
         }
     }
 
-    // ---------- own composition (Gboard's Chinese HMM is bypassed) ----------
-
-    private fun eventItems(event: Any): Array<*>? =
-        refs?.let { WeTypeInputAdapter.eventItems(it, event) }
+    // ---------- Gboard adapter helpers (composition lives in WeTypeCompositionController) ----------
 
     private fun eventCodeOf(event: Any?): Int? =
         refs?.let { WeTypeInputAdapter.eventCodeOf(it, event) }
@@ -956,7 +822,8 @@ object WeTypeKernel : BaseHook() {
             runCatching { readSoftKey(it) }.getOrNull()
         }
         return softKey != null && isChineseInput() &&
-            XSharedPreferences.getBoolean(key, true) && dispatchShellKey(softKey)
+            XSharedPreferences.getBoolean(key, true) &&
+            controller?.dispatchShellKey(softKey) == true
     }
 
     private fun isChineseInput(): Boolean {
@@ -968,306 +835,6 @@ object WeTypeKernel : BaseHook() {
         val subtype = runCatching { manager.currentInputMethodSubtype }.getOrNull() ?: return false
         val tag = runCatching { subtype.languageTag }.getOrNull() ?: return false
         return tag.startsWith("zh", ignoreCase = true)
-    }
-
-    /**
-     * Decides on the processor thread whether the key belongs to our composition
-     * and posts the work to the main thread (input connection calls and the
-     * candidate strip must run there).
-     */
-    private fun dispatchShellKey(softKey: SoftKey): Boolean {
-        return dispatchShellKeyInner(softKey)
-    }
-
-    private fun dispatchShellKeyInner(softKey: SoftKey): Boolean {
-        val refs = refs ?: return false
-        if (softKey.physical && !hardwareKeyboardMode) {
-            hardwareKeyboardMode = true
-            engine?.let { applyEngineSwitches(it) }
-            Log.i("WeType hardware keyboard mode")
-        }
-        if (softKey.code != android.view.KeyEvent.KEYCODE_SPACE) lastSpaceTapAt = 0L
-        val command = WeTypeKeyRouter.route(
-            softKey,
-            WeTypeKeyActions(
-                readingTextSelect = refs.actions["READING_TEXT_SELECT"],
-                plainText = refs.actions["PLAIN_TEXT"],
-                alphabet = refs.actions["ALPHABET"],
-            ),
-            shell.hasComposition(),
-        ) ?: return false
-        return when (command) {
-            is WeTypeKeyCommand.CommitThenInsert -> {
-                val text = if (command.mapPunctuation) {
-                    refs.punctuation.convert(command.text)
-                } else {
-                    command.text
-                }
-                pipeline.postAfterFeeds {
-                    commitShell(true)
-                    editorHost.commitTextCatching(text)
-                }
-                true
-            }
-            is WeTypeKeyCommand.UppercaseLiteral -> {
-                val text = command.text
-                pipeline.postAfterFeeds {
-                    val committed = shell.hasComposition()
-                    if (committed) commitShell(true)
-                    editorHost.commitTextCatching(text)
-                    if (associationVisible) clearAssociations()
-                    clearLocalState()
-                    val inputContext = captureInputContext(0)
-                    if (committed) {
-                        // commitShell() captured the context before the uppercase
-                        // character; refresh it so association/select sees the A.
-                        pipeline.updatePendingCommitContext(inputContext)
-                    } else if (inputContext != null) {
-                        pipeline.submitFeed { engine?.setInputContext(inputContext) }
-                    }
-                }
-                true
-            }
-            is WeTypeKeyCommand.AppendKey -> {
-                shell.pending++
-                pipeline.postShellMain {
-                    try {
-                        appendShellKey(command.softKey)
-                    } finally {
-                        if (shell.pending > 0) shell.pending--
-                    }
-                }
-                true
-            }
-            WeTypeKeyCommand.CommitComposition -> {
-                lastSpaceTapAt = 0L
-                pipeline.postAfterFeeds { commitShell(true) }
-                true
-            }
-            WeTypeKeyCommand.Space -> handleDoubleSpacePeriod()
-            WeTypeKeyCommand.BackspaceComposition -> {
-                pipeline.postShellMain { backspaceShell() }
-                true
-            }
-            WeTypeKeyCommand.DeleteNoComposition -> {
-                // 无组合输入且联想条确实可见时，第一次删除只隐藏联想并恢复
-                // Gboard 工具栏，不删除编辑器文本；若联想条不可见（状态遗留）
-                // 则不拦截这次删除，直接交给 Gboard 删除文本。
-                if (associationVisible) {
-                    if (isAssociationVisible()) {
-                        associationIndices = emptyMap()
-                        associationVisible = false
-                        mainHandler.post { clearAssociations() }
-                        true
-                    } else {
-                        Log.i("WeType stale association cleared on delete")
-                        associationIndices = emptyMap()
-                        associationVisible = false
-                        associationEpoch++
-                        false
-                    }
-                } else {
-                    false
-                }
-            }
-            WeTypeKeyCommand.CommitRaw -> {
-                pipeline.postAfterFeeds { commitShellRaw() }
-                true
-            }
-            is WeTypeKeyCommand.ReadingCandidate -> handleReadingCandidate(command.candidate)
-            WeTypeKeyCommand.AppendSeparator -> {
-                postShellSeparator()
-                true
-            }
-        }
-    }
-
-    private fun appendShellSeparator() {
-        val daemon = engine ?: return
-        if (shell.buffer.isEmpty() && shell.segments.isEmpty()) return
-        shell.buffer.append('\'')
-        associationVisible = false
-        val gen = shell.generation.incrementAndGet()
-        setShellComposing(shell.display())
-        pipeline.submitFeed {
-            val batch = runCatching { daemon.separator() }.getOrNull()
-            mainHandler.post {
-                if (gen != shell.generation.get()) return@post
-                if (batch != null) {
-                    shell.batch = batch
-                    setShellComposing(shell.display())
-                    pushShellSyllables(batch)
-                    pushShellCandidates()
-                } else {
-                    Log.w("WeType separator failed")
-                }
-            }
-        }
-    }
-
-    /** Posts phrase separator work after pending commits. */
-    private fun postShellSeparator() {
-        pipeline.postShellMain { appendShellSeparator() }
-    }
-
-    private fun appendShellKey(softKey: SoftKey) {
-        val ch = when {
-            softKey.code in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9 -> {
-                val digit = if (softKey.code == android.view.KeyEvent.KEYCODE_0) '0'
-                    else ('1' + (softKey.code - android.view.KeyEvent.KEYCODE_1))
-                if (digit !in '2'..'9') return
-                if (shell.buffer.isEmpty()) {
-                    shell.t9 = true
-                } else if (!shell.t9) {
-                    // Layout switched mid-composition; do not append T9 digits
-                    // to a 26-key letter buffer.
-                    return
-                }
-                digit
-            }
-            else -> {
-                if (shell.buffer.isEmpty()) {
-                    shell.t9 = false
-                } else if (shell.t9) {
-                    // Layout switched mid-composition; do not append letters
-                    // to a T9 digit buffer.
-                    return
-                }
-                softKey.text?.lowercase()?.firstOrNull()?.takeIf { it in 'a'..'z' }
-                    ?: return
-            }
-        }
-        appendShellChar(ch)
-    }
-
-    /**
-     * Engine-driven edit stack. `drop_last` implements WeType's PinyinV2
-     * DropLast: it pops the most recent edit operation — last pending letter,
-     * last syllable hint ("replay syllable hint selection") or last converted
-     * candidate segment ("try pop confirmed_ / replay history") — matching
-     * Gboard's own edit-stack backspace (AbstractHmmChineseDecodeProcessor.ab).
-     * The returned candidate event's `input` tells which operation the engine
-     * actually popped, so the adapter mirrors it instead of pre-deciding.
-     */
-    private fun backspaceShell() {
-        val daemon = engine ?: return
-        if (shell.buffer.isEmpty() && shell.segments.isEmpty()) return
-        // Serialize behind pending engine feeds (e.g. a syllable hint whose
-        // result updates shell state on the main thread): take the state
-        // snapshot on the main thread after earlier feed tasks have posted
-        // their updates, then run drop_last on the feed thread.
-        pipeline.submitFeed {
-            val latch = java.util.concurrent.CountDownLatch(1)
-            var gen = 0
-            var beforeFed = ""
-            var lastSegment: ShellSegment? = null
-            var trailingSeparator = false
-            var empty = false
-            mainHandler.post {
-                if (shell.buffer.isEmpty() && shell.segments.isEmpty()) {
-                    empty = true
-                } else {
-                    gen = shell.generation.incrementAndGet()
-                    beforeFed = shell.fed.toString()
-                    lastSegment = shell.segments.lastOrNull()
-                    val last = shell.buffer.lastOrNull()
-                    trailingSeparator = last != null &&
-                        !(if (shell.t9) last in '2'..'9' else last in 'a'..'z')
-                }
-                latch.countDown()
-            }
-            runCatching { latch.await() }
-            if (empty) return@submitFeed
-            val dropped = runCatching { daemon.dropLast(1) }.getOrNull()
-            mainHandler.post {
-                if (gen != shell.generation.get()) return@post
-                if (dropped == null) {
-                    Log.w("WeType backspace drop_last failed")
-                    return@post
-                }
-                val input = dropped.input
-                when (shell.applyDropLast(input, beforeFed, lastSegment, trailingSeparator)) {
-                    WeTypeShellState.DropLastOutcome.SEPARATOR_REMOVED ->
-                        Log.i("WeType separator removed via drop_last")
-                    WeTypeShellState.DropLastOutcome.SEGMENT_UNDONE ->
-                        Log.i("WeType segment undone via drop_last word=${lastSegment?.word}")
-                    WeTypeShellState.DropLastOutcome.HINT_UNDONE ->
-                        Log.i("WeType hint/op undone via drop_last")
-                    WeTypeShellState.DropLastOutcome.INPUT_TRIMMED -> Unit
-                    WeTypeShellState.DropLastOutcome.RESYNCED ->
-                        Log.i("WeType state resynced via drop_last input=$input")
-                    WeTypeShellState.DropLastOutcome.MISMATCH -> {
-                        Log.w("WeType backspace state mismatch input=$input fed=$beforeFed")
-                        return@post
-                    }
-                }
-                if (shell.buffer.isEmpty() && shell.segments.isEmpty()) {
-                    resetShellEmpty()
-                    return@post
-                }
-                shell.batch = dropped
-                setShellComposing(shell.display())
-                pushShellSyllables(dropped)
-                pushShellCandidates()
-            }
-        }
-    }
-
-    /** Applies the 拼写 Plus and 辅助输入 settings before a new engine session is created. */
-    private fun applyEngineSwitches(daemon: PinyinEngine) {
-        WeTypeEngineConfig.apply(daemon, imeService, hardwareKeyboardMode)
-    }
-
-    /** Second space within the window replaces the inserted space with a Chinese period. */
-    private fun handleDoubleSpacePeriod(): Boolean {
-        if (!XSharedPreferences.getBoolean(DOUBLE_SPACE_PERIOD_SWITCH, false)) {
-            lastSpaceTapAt = 0L
-            return false
-        }
-        val now = android.os.SystemClock.uptimeMillis()
-        val previous = lastSpaceTapAt
-        lastSpaceTapAt = now
-        if (previous == 0L || now - previous > DOUBLE_SPACE_PERIOD_MILLIS) return false
-        lastSpaceTapAt = 0L
-        pipeline.postShellMain {
-            if (!editorHost.commitDoubleSpacePeriod()) return@postShellMain
-            if (associationVisible) clearAssociations()
-        }
-        return true
-    }
-
-    private fun appendShellChar(ch: Char) {
-        val daemon = engine ?: return
-        if (shell.t9 && ch !in '2'..'9') return
-        val first = shell.buffer.isEmpty()
-        val inputContext = if (first) captureInputContext(0) else null
-        shell.buffer.append(ch)
-        shell.fed.append(ch)
-        associationVisible = false
-        val gen = shell.generation.incrementAndGet()
-        shell.pending++
-        setShellComposing(shell.display())
-        pipeline.submitFeed {
-            try {
-                if (first) {
-                    applyEngineSwitches(daemon)
-                    daemon.setKeyboardType(shell.t9)
-                    daemon.reset()
-                    inputContext?.let { daemon.setInputContext(it) }
-                }
-                val batch = feed(daemon, ch.toString())
-                mainHandler.post {
-                    if (gen == shell.generation.get()) {
-                        shell.batch = batch
-                        setShellComposing(shell.display())
-                        pushShellSyllables(batch)
-                        pushShellCandidates()
-                    }
-                }
-            } finally {
-                mainHandler.post { if (shell.pending > 0) shell.pending-- }
-            }
-        }
     }
 
     /** Reads the Gboard HMM gesture decoder's decoded token strings from its engine. */
@@ -1329,270 +896,6 @@ object WeTypeKernel : BaseHook() {
         return tokens.toString().lowercase().filter { it in 'a'..'z' }
     }
 
-    /** Starts a 26-key composition from a glide key sequence. */
-    private fun startGlideComposition(letters: String) {
-        val daemon = engine ?: return
-        if (!daemon.isReady) {
-            scheduleEngineRetry(daemon)
-            return
-        }
-        shell.t9 = false
-        shell.segments.clear()
-        shell.buffer.setLength(0)
-        shell.buffer.append(letters)
-        shell.fed.setLength(0)
-        shell.fed.append(letters)
-        associationVisible = false
-        val inputContext = captureInputContext(0)
-        val gen = shell.generation.incrementAndGet()
-        setShellComposing(shell.display())
-        pipeline.submitFeed {
-            applyEngineSwitches(daemon)
-            daemon.setKeyboardType(false)
-            daemon.reset()
-            inputContext?.let { daemon.setInputContext(it) }
-            var batch: EngineBatch? = null
-            for (ch in letters) {
-                batch = feed(daemon, ch.toString())
-            }
-            mainHandler.post {
-                if (gen == shell.generation.get()) {
-                    shell.batch = batch
-                    setShellComposing(shell.display())
-                    pushShellSyllables(batch)
-                    pushShellCandidates()
-                }
-            }
-        }
-    }
-
-    /** Left syllable column (9-key): alternative readings of the current unit. */
-    private fun pushShellSyllables(batch: EngineBatch?) =
-        candidateHost.showSyllables(refs, batch)
-
-    private fun hintSyllableIndex(index: Int) {
-        val daemon = engine ?: return
-        val batch = shell.batch ?: return
-        val syllables = batch.syllables
-        if (index !in syllables.indices) return
-        if (shell.buffer.isEmpty()) return
-        val syllable = syllables[index]
-        Log.i("WeType shell syllable hint index=$index syllable=$syllable")
-        val letters = if (shell.t9) shell.buffer.filter { it in '2'..'9' } else shell.buffer.filter { it in 'a'..'z' }.toString()
-        val gen = shell.generation.incrementAndGet()
-        pipeline.submitFeed {
-            val hinted = runCatching { daemon.hintSyllable(index) }.getOrNull() ?: return@submitFeed
-            mainHandler.post {
-                if (gen != shell.generation.get()) return@post
-                val hintedInput = hinted.input.filter { it in 'a'..'z' }
-                if (!shell.t9 && hintedInput.isNotEmpty()) {
-                    // Engine's PendingInput is authoritative after a syllable
-                    // hint (e.g. ceshi -> cesui); mirror it in both buffers.
-                    shell.replaceFed(hintedInput)
-                } else {
-                    shell.fed.setLength(0)
-                    shell.fed.append(letters)
-                }
-                shell.batch = hinted
-                Log.i(
-                    "WeType hint applied covers=${hinted.covers.take(6)} " +
-                        "words=${hinted.words.take(3)} pending=${shell.buffer.length}"
-                )
-                setShellComposing(shell.display())
-                pushShellSyllables(hinted)
-                pushShellCandidates()
-            }
-        }
-    }
-
-    /** Handles a left-column reading candidate: applies its syllable hint. */
-    private fun handleReadingCandidate(candidate: Any): Boolean {
-        val refs = refs ?: return false
-        if (shell.buffer.isEmpty()) return false
-        if (WeTypeCandidateRenderer.description(refs, candidate) != READING_MARKER) return false
-        val syllable = runCatching {
-            refs.fieldCandidateSecondary.get(candidate) as? CharSequence
-        }.getOrNull()?.toString() ?: return false
-        val index = shell.batch?.syllables?.indexOf(syllable) ?: -1
-        if (index < 0) return false
-        Log.i("WeType shell syllable select \"$syllable\" index=$index")
-        hintSyllableIndex(index)
-        return true
-    }
-
-    /** Long-press drag removal: blocks the candidate in WeType and refreshes the strip. */
-    private fun handleCandidateRemoved(word: String) {
-        val index = selectIndices[word]
-        if (index == null) {
-            Log.w("WeType remove candidate not tracked word=$word")
-            return
-        }
-        val daemon = weTypeEngine ?: return
-        val batchRef = shell.batch ?: engineBatch
-        if (batchRef == null) {
-            Log.w("WeType remove candidate without batch word=$word")
-            return
-        }
-        val shellMode = shell.batch != null
-        val gen = shell.generation.get()
-        val reading = lastReading
-        Log.i("WeType remove candidate \"$word\" index=$index")
-        pipeline.submitFeed {
-            val ok = runCatching { daemon.blockCandidate(index, word) }.getOrDefault(false)
-            if (!ok) {
-                Log.w("WeType remove candidate rejected \"$word\" index=$index")
-                return@submitFeed
-            }
-            mainHandler.post {
-                val batch = if (shellMode) {
-                    if (gen != shell.generation.get()) return@post
-                    shell.batch ?: return@post
-                } else {
-                    if (lastReading != reading) return@post
-                    engineBatch?.takeIf { it === batchRef } ?: return@post
-                }
-                val pos = batch.words.indexOf(word)
-                if (pos < 0) return@post
-                val words = ArrayList(batch.words).also { it.removeAt(pos) }
-                val indices = ArrayList(batch.indices).also { if (pos < it.size) it.removeAt(pos) }
-                val covers = ArrayList(batch.covers).also { if (pos < it.size) it.removeAt(pos) }
-                val filtered = batch.copy(words = words, indices = indices, covers = covers)
-                if (shellMode) {
-                    shell.batch = filtered
-                    pushShellCandidates()
-                } else {
-                    engineBatch = filtered
-                    publishCandidates(reading.orEmpty(), filtered)
-                }
-                Log.i("WeType candidate removed \"$word\" remaining=${words.size}")
-            }
-        }
-    }
-
-    /** Clears an uncommitted composition when Gboard's input session ends. */
-    private fun onInputSessionEnded(reason: String) {
-        val work = {
-            if (shell.hasComposition()) {
-                Log.i("WeType leftover cleared on $reason")
-                clearShellComposition()
-            } else {
-                clearLocalState()
-                clearAssociations()
-            }
-            pipeline.submitFeed { engine?.reset() }
-        }
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-            work()
-        } else {
-            mainHandler.post(work)
-        }
-    }
-
-    /**
-     * Mirrors Gboard's InputBundle start: abort leftover, push EditorInfo-derived
-     * SessionConfig profile (app_name/app_scene/return_key_type/text_place_holder)
-     * and input context.
-     */
-    private fun onInputSessionStarted(editorInfo: android.view.inputmethod.EditorInfo?) {
-        val work = {
-            if (shell.hasComposition()) {
-                Log.i("WeType leftover cleared on startInputView")
-                clearShellComposition()
-            }
-            val profile = editorInfo?.let { buildSessionProfile(it) }
-            val context = captureInputContext(6)
-            pipeline.submitFeed {
-                profile?.let { engine?.setSessionProfile(it) }
-                engine?.reset()
-                context?.let { engine?.setInputContext(it) }
-            }
-        }
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-            work()
-        } else {
-            mainHandler.post(work)
-        }
-    }
-
-    /**
-     * WeType client SessionConfig fields from EditorInfo (i0.N2 / i0.J2):
-     * app_name = editor package; app_scene = MAILBOX(2) for email input types
-     * (inputType & 0xfff == 33 / 209, l1.N1); return_key_type mapped from the
-     * editor action id (2 GO->1, 3 SEARCH->6, 4 SEND->7, 5 NEXT->4, 6 DONE->9,
-     * 7 PREVIOUS->-1, default->0); text_place_holder = editor hint text.
-     * WeType's l1.t()/WxHldService.n() treats IME_FLAG_NO_ENTER_ACTION as
-     * actionType 1 (Go) on the normal keyboard, which i0.J2 maps to 0.
-     */
-    private fun buildSessionProfile(editorInfo: android.view.inputmethod.EditorInfo): EngineSessionProfile =
-        WeTypeInputAdapter.buildSessionProfile(editorInfo)
-
-    /**
-     * Reads the committed text around the cursor like Gboard's
-     * `AbstractHmmChineseDecodeProcessor.N` (editable text split at selection)
-     * and WeType's `WxHldService.E1` (ExtractedText + selection). Sent through
-     * the official `WxhldApi.set_text_around_cursor` (`TextAroundCursor`).
-     */
-    private fun captureInputContext(reason: Int): EngineInputContext? =
-        editorHost.captureContext(reason)
-
-    private fun resetShellEmpty() {
-        shell.clearComposition()
-        associationVisible = false
-        setShellComposing(shell.display())
-        editorHost.clearComposing()
-        pushShellSyllables(null)
-        clearAssociations()
-        clearLocalState()
-        pipeline.submitFeed { engine?.reset() }
-    }
-
-    /** Routes composing text through the same consumer Gboard's processors use. */
-    private fun setShellComposing(text: CharSequence) = candidateHost.setComposing(text)
-
-    private fun feed(engine: PinyinEngine, text: String): EngineBatch? =
-        if (shell.t9) engine.inputT9(text) else engine.input(text)
-
-    private fun pushShellCandidates() {
-        val batch = shell.batch ?: return
-        val refs = refs ?: return
-        val built = buildList(refs, batch) ?: run {
-            selectIndices = emptyMap()
-            selectCovers = emptyMap()
-            emptyList()
-        }
-        if (!candidateHost.canPublish()) return
-        paging.resetForNewBatch()
-        val result = candidateHost.publishCandidates(built, built.size > 6) ?: return
-        result.onSuccess {
-            Log.i(
-                "WeType shell candidates ${built.size} input=${batch.input} " +
-                    "words=${batch.words.take(4)} covers=${batch.covers.take(4)}"
-            )
-        }.onFailure { Log.w("WeType shell render failed", it) }
-        // WeChat `i0.OnCandidateListUpdate` calls V1(true) after the first
-        // page for normal keyboards, prefetching one T1(true) batch in the
-        // background. Debounce by a short pause and check the generation so
-        // rapid typing never spends engine time on a stale input.
-        if (built.size < WeTypeCandidatePaging.MORE_MIN_LOADED) {
-            val gen = shell.generation.get()
-            mainHandler.postDelayed({
-                if (gen == shell.generation.get() &&
-                    !paging.isLoading(gen) &&
-                    (shell.batch?.words?.size ?: 0) < WeTypeCandidatePaging.MORE_MIN_LOADED
-                ) {
-                    requestMoreShellCandidates(prefetch = true)
-                }
-            }, WeTypeCandidatePaging.PREFETCH_DEBOUNCE_MILLIS)
-        }
-    }
-
-    /**
-     * Installs hooks on Gboard's pageable more-candidates holder. Like WeChat's
-     * `l1()`/`fetchMoreCandidateList`, candidates after the first 10 are only
-     * fetched on demand: when the more-candidates area is shown (until at least
-     * 25 candidates are loaded) or when the user tries to move past the loaded
-     * pages.
-     */
     private fun hookPageableCandidatesHolder() {
         val loader = EzXposed.safeClassLoader
         val names = listOf(
@@ -1613,14 +916,7 @@ object WeTypeKernel : BaseHook() {
                         val visibility = param.args.getOrNull(1) as? Int ?: return@after
                         val view = param.thisObject as? android.view.View ?: return@after
                         if (visibility == android.view.View.VISIBLE && view.isShown) {
-                            mainHandler.post {
-                                // WeChat `l1()` only pulls one normal batch when
-                                // the filtered list has fewer than 25 entries.
-                                val loaded = shell.batch?.words?.size ?: 0
-                                if (loaded < WeTypeCandidatePaging.MORE_MIN_LOADED) {
-                                    requestMoreShellCandidates(minTotal = loaded + 1)
-                                }
-                            }
+                            controller?.onPageableVisibilityChanged()
                         }
                     }
                 }
@@ -1655,427 +951,12 @@ object WeTypeKernel : BaseHook() {
                     dlOldPage.remove()
                     val view = param.thisObject as? android.view.View ?: return@after
                     if (!view.javaClass.name.contains("PageableCandidatesHolderView")) return@after
-                    val page = candidateHost.pageableCurrentPage()
-                    // dl() also runs as a no-op re-apply after holder.k(List) and
-                    // during resets; only a real user page change should fetch.
-                    if (!paging.shouldPrefetchPage(page, oldPage)) return@after
-                    val pageSize = candidateHost.pageablePageSize()
-                    mainHandler.post {
-                        val gen = shell.generation.get()
-                        if (paging.claimPagePrefetch(
-                                page = page,
-                                loaded = candidateHost.pageableLoadedCount(),
-                                pageSize = pageSize,
-                                gen = gen,
-                            )
-                        ) {
-                            // One T1(true) batch (26/20/36) per page change keeps
-                            // the current page and one page ahead ready; never
-                            // cascade to (page+2)*pageSize in a tight loop.
-                            requestMoreShellCandidates(prefetch = true)
-                        }
-                    }
+                    controller?.onPageablePageChanged(oldPage)
                 }
             }
         }.onFailure { hookFailure("pageable page change", it) }
     }
 
-    /** Fetches the next WeChat-sized batch from the engine iterator and appends it. */
-    private fun requestMoreShellCandidates(
-        minTotal: Int = 0,
-        minPageable: Int = 0,
-        prefetch: Boolean = false,
-    ) {
-        if (!shell.hasComposition()) return
-        val base = shell.batch ?: return
-        val gen = shell.generation.get()
-        val daemon = weTypeEngine ?: return
-        val request = paging.beginRequest(
-            gen = gen,
-            loaded = base.words.size,
-            pageableLoaded = candidateHost.pageableLoadedCount(),
-            minTotal = minTotal,
-            minPageable = minPageable,
-            prefetch = prefetch,
-        ) ?: return
-        pipeline.submitFeed {
-            if (gen != shell.generation.get() || !shell.hasComposition()) {
-                mainHandler.post { paging.complete(gen) }
-                return@submitFeed
-            }
-            val more = runCatching {
-                daemon.moreCandidates(0, prefetch = request.prefetch)
-            }.getOrNull()
-            mainHandler.post {
-                if (gen != shell.generation.get() || !shell.hasComposition()) {
-                    paging.complete(gen)
-                    return@post
-                }
-                if (shell.batch !== base) {
-                    paging.complete(gen)
-                    return@post
-                }
-                if (more == null || more.words.isEmpty()) {
-                    paging.markEnded(gen)
-                    return@post
-                }
-                val nextIndex = (base.indices.maxOrNull() ?: -1) + 1
-                if (nextIndex >= more.words.size) {
-                    paging.markEnded(gen)
-                    return@post
-                }
-                val end = more.words.size.coerceAtMost(WeTypeCandidatePaging.MAX_LOADED_CANDIDATES)
-                if (nextIndex >= end) {
-                    paging.markEnded(gen)
-                    return@post
-                }
-                val suffix = EngineBatch(
-                    generation = more.generation,
-                    indices = more.indices.subList(nextIndex, end),
-                    words = more.words.subList(nextIndex, end),
-                    pinyin = more.pinyin,
-                    syllables = more.syllables,
-                    input = more.input,
-                    covers = if (more.covers.size >= end) {
-                        more.covers.subList(nextIndex, end)
-                    } else {
-                        List(end - nextIndex) { 0 }
-                    },
-                )
-                shell.batch = if (end == more.words.size) more else more.copy(
-                    indices = more.indices.subList(0, end),
-                    words = more.words.subList(0, end),
-                    covers = if (more.covers.size >= end) more.covers.subList(0, end) else more.covers,
-                )
-                val currentRefs = refs
-                if (currentRefs != null) {
-                    val oldIndices = selectIndices
-                    val oldCovers = selectCovers
-                    val built = runCatching { buildList(currentRefs, suffix) }.getOrNull()
-                    if (built != null) {
-                        selectIndices = oldIndices + selectIndices
-                        selectCovers = oldCovers + selectCovers
-                        candidateHost.appendPageableCandidates(built)
-                        Log.i(
-                            "WeType more candidates appended ${built.size} " +
-                                "total=${shell.batch?.words?.size ?: 0} input=${more.input}"
-                        )
-                    } else {
-                        selectIndices = oldIndices
-                        selectCovers = oldCovers
-                    }
-                }
-                pushShellSyllables(shell.batch)
-                paging.complete(gen)
-                val loadedNow = shell.batch?.words?.size ?: 0
-                val continuation = paging.continuation(loadedNow, candidateHost.pageableLoadedCount())
-                if (continuation != null) {
-                    requestMoreShellCandidates(
-                        minTotal = continuation.minTotal,
-                        minPageable = continuation.minPageable,
-                    )
-                }
-            }
-        }
-    }
-
-    private fun commitShell(
-        withComposition: Boolean,
-        wordOverride: String? = null,
-        indexOverride: Int? = null,
-    ) {
-        if (!editorHost.hasConnection()) return
-        pipeline.clearPendingCommitContext()
-        val plan = shell.planCommit(
-            wordOverride = wordOverride,
-            indexOverride = indexOverride,
-            selectIndices = selectIndices,
-            selectCovers = selectCovers,
-        ) ?: return
-        when (plan.kind) {
-            WeTypeShellState.CommitKind.FINISH_ONLY -> {
-                // Nothing pending, only converted segments: finish the composition.
-                editorHost.commitWithComposition(plan.text, withComposition)
-                setShellComposing("")
-                pushShellSyllables(null)
-                clearAssociations()
-                clearLocalState()
-                pipeline.recordPendingCommit("", -1, captureInputContext(0))
-            }
-            WeTypeShellState.CommitKind.PARTIAL -> {
-                // Gboard's decoded-segment model: the chosen word stays inside the
-                // composition (shown before the remaining pinyin) until the whole
-                // input is resolved; nothing is committed to the editor yet.
-                associationVisible = false
-                selectIndices = emptyMap()
-                selectCovers = emptyMap()
-                associationIndices = emptyMap()
-                clearAssociations()
-                synchronized(engineLock) {
-                    engineReading = plan.restFed
-                    engineBatch = null
-                }
-                setShellComposing(plan.display)
-                pushShellSyllables(null)
-                pipeline.recordPendingCommit(plan.word, plan.index, null)
-            }
-            WeTypeShellState.CommitKind.FULL -> {
-                editorHost.commitWithComposition(plan.text, withComposition)
-                setShellComposing("")
-                pushShellSyllables(null)
-                clearAssociations()
-                clearLocalState()
-                pipeline.recordPendingCommit(plan.word, plan.index, captureInputContext(0))
-            }
-        }
-    }
-
-    /** Drops the whole pending composition (delete key swiped left in Gboard). */
-    private fun clearShellComposition() {
-        shell.clearComposition()
-        pipeline.clearPendingCommit()
-        associationVisible = false
-        setShellComposing("")
-        editorHost.clearComposing()
-        pushShellSyllables(null)
-        clearAssociations()
-        clearLocalState()
-        Log.i("WeType pending composition cleared")
-    }
-
-    /** Commits the typed letters as-is (Enter while a pinyin composition pends). */
-    private fun commitShellRaw() {
-        if (!editorHost.hasConnection()) return
-        val text = shell.rawCommitText()
-        if (text.isEmpty()) return
-        shell.clearComposition()
-        editorHost.commitText(text)
-        setShellComposing("")
-        pushShellSyllables(null)
-        associationVisible = false
-        clearAssociations()
-        clearLocalState()
-        val inputContext = captureInputContext(0)
-        if (inputContext != null) {
-            pipeline.submitFeed { engine?.setInputContext(inputContext) }
-        }
-        Log.i("WeType shell raw committed $text")
-    }
-
-    /** Synchronous local engine lookup; the engine lives in this process. */
-    private fun fetch(reading: String): EngineBatch? {
-        val daemon = engine ?: return null
-        if (!daemon.isReady) {
-            scheduleEngineRetry(daemon)
-            return null
-        }
-        synchronized(engineLock) {
-            if (engineReading == reading) return engineBatch
-            val previous = engineReading
-            val append = previous.isNotEmpty() && reading.startsWith(previous)
-            val batch = if (append) {
-                if (t9Mode) {
-                    daemon.inputT9(reading.substring(previous.length))
-                } else {
-                    daemon.input(reading.substring(previous.length))
-                }
-            } else {
-                daemon.setKeyboardType(t9Mode)
-                applyEngineSwitches(daemon)
-                daemon.reset()
-                if (t9Mode) daemon.inputT9(reading) else daemon.input(reading)
-            }
-            engineReading = if (batch == null) "" else reading
-            engineBatch = batch
-            return batch
-        }
-    }
-
-    /** A failed start used to stick until the process died; retry it lazily. */
-    private fun scheduleEngineRetry(engine: PinyinEngine) {
-        val now = System.currentTimeMillis()
-        if (now < engineRetryAt) return
-        engineRetryAt = now + ENGINE_RETRY_MILLIS
-        executor.execute { runCatching { engine.ensureStarted() } }
-    }
-
-    /**
-     * Event push from the native harness: called on the main thread after the
-     * engine emits a candidate callback. Late cloud/local updates are pulled
-     * from the harness queue via `EV`, replacing fixed-delay polling.
-     */
-    private fun onEngineCandidateEvent(input: String, known: Boolean) {
-        val shellInput = shell.fed.toString()
-        if (shellInput.isNotEmpty()) {
-            if (known && !shell.t9 && input != shellInput) return
-            val gen = shell.generation.get()
-            val daemon = engine ?: return
-            pipeline.submitFeed {
-                if (gen != shell.generation.get() || shell.fed.toString() != shellInput) return@submitFeed
-                val batch = runCatching {
-                    if (known) daemon.candidatesForInput(shellInput, shell.t9)
-                    else daemon.latestQueuedEvent(shellInput)
-                }.getOrNull() ?: return@submitFeed
-                mainHandler.post {
-                    if (gen != shell.generation.get() || shell.fed.toString() != shellInput) return@post
-                    if (batch.words == shell.batch?.words && batch.syllables == shell.batch?.syllables) return@post
-                    shell.batch = batch
-                    setShellComposing(shell.display())
-                    pushShellSyllables(batch)
-                    pushShellCandidates()
-                }
-            }
-            return
-        }
-        val reading = lastReading?.takeIf { it.length >= MIN_INPUT_LENGTH } ?: return
-        if (known && !input.equals(reading, ignoreCase = true)) return
-        val daemon = engine ?: return
-        executor.execute {
-            if (lastReading != reading) return@execute
-            val batch = runCatching {
-                if (known) daemon.candidatesForInput(reading, false)
-                else daemon.latestQueuedEvent(reading)
-            }.getOrNull() ?: return@execute
-            mainHandler.post { publishCandidates(reading, batch) }
-        }
-    }
-
-    private fun publishCandidates(reading: String, batch: EngineBatch) {
-        if (lastReading != reading) return
-        val refs = refs ?: return
-        if (!candidateHost.canPublish()) return
-        val built = buildList(refs, batch) ?: run {
-            selectIndices = emptyMap()
-            selectCovers = emptyMap()
-            emptyList()
-        }
-        candidateHost.publishCandidates(built, built.size > 6)
-            ?.onSuccess { Log.i("WeType cloud refresh shown ${built.size}") }
-            ?.onFailure { Log.w("WeType cloud refresh render failed", it) }
-    }
-
-    /** Hides the next-word association strip without touching the editor text. */
-    private fun clearAssociations() {
-        associationEpoch++
-        associationIndices = emptyMap()
-        associationVisible = false
-        val result = candidateHost.hideAssociations() ?: return
-        result.onFailure { Log.w("WeType clear associations failed", it) }
-        Log.i("WeType associations hidden")
-    }
-
-    /** Shows the engine's next-word association after a commit. */
-    private fun showAssociation(batch: EngineBatch) {
-        if (!XSharedPreferences.getBoolean(ASSOCIATION_SWITCH, true)) return
-        val refs = refs ?: return
-        if (!candidateHost.canPublish()) return
-        val built = ArrayList<Any>()
-        val seen = HashSet<String>()
-        val indexMap = LinkedHashMap<String, Int>()
-        for (i in batch.words.indices) {
-            val word = batch.words[i].trim()
-            if (word.isEmpty() || !seen.add(word)) continue
-            val candidate = runCatching {
-                WeTypeCandidateRenderer.createCandidate(refs, word, SEQ_MARKER)
-            }.getOrNull() ?: continue
-            indexMap[word] = batch.indices[i]
-            built.add(candidate)
-        }
-        if (built.isEmpty()) return
-        associationEpoch++
-        associationIndices = indexMap
-        candidateHost.showAssociations(built)
-            ?.onSuccess {
-                associationVisible = true
-                Log.i("WeType association shown ${built.size}")
-            }
-            ?.onFailure { Log.w("WeType association render failed", it) }
-        requestCloudAssociation()
-    }
-
-    /** True when the association strip is actually displayed to the user. */
-    private fun isAssociationVisible(): Boolean = candidateHost.isAssociationVisible()
-
-    /** Late cloud result: refresh input candidates or association strip. */
-    private fun onEngineCloudEvent() {
-        if (shell.hasComposition()) {
-            requestCloudInput()
-        } else if (associationVisible) {
-            requestCloudAssociation()
-        }
-    }
-
-    /** Pulls a late cloud input result and refreshes the current candidates. */
-    private fun requestCloudInput() {
-        if (!shell.hasComposition()) return
-        val daemon = engine ?: return
-        val input = shell.fed.toString()
-        if (input.isEmpty()) return
-        val expected = shell.batch?.input?.takeIf { it.isNotBlank() } ?: input
-        val gen = shell.generation.get()
-        pipeline.submitFeed {
-            if (gen != shell.generation.get() || shell.fed.toString() != input) return@submitFeed
-            val batch = runCatching { daemon.cloudInput(expected) }.getOrNull() ?: return@submitFeed
-            mainHandler.post {
-                if (gen != shell.generation.get() || shell.fed.toString() != input) return@post
-                if (!shell.hasComposition()) return@post
-                if (batch.words == shell.batch?.words && batch.covers == shell.batch?.covers) return@post
-                Log.i(
-                    "WeType cloud input -> ${batch.words.take(4)} " +
-                        "covers=${batch.covers.take(4)}"
-                )
-                shell.batch = batch
-                setShellComposing(shell.display())
-                pushShellSyllables(batch)
-                pushShellCandidates()
-            }
-        }
-    }
-
-    private fun requestCloudAssociation() {
-        if (!associationVisible || !XSharedPreferences.getBoolean(ASSOCIATION_SWITCH, true)) return
-        if (shell.buffer.isNotEmpty() || shell.fed.isNotEmpty()) return
-        val daemon = engine ?: return
-        val epoch = associationEpoch
-        val gen = shell.generation.get()
-        pipeline.submitFeed {
-            if (!associationVisible || epoch != associationEpoch || gen != shell.generation.get()) return@submitFeed
-            val batch = runCatching { daemon.cloudAssociation() }.getOrNull() ?: return@submitFeed
-            mainHandler.post {
-                if (!associationVisible || epoch != associationEpoch || gen != shell.generation.get()) return@post
-                if (shell.buffer.isNotEmpty() || shell.fed.isNotEmpty()) return@post
-                Log.i("WeType cloud association -> ${batch.words}")
-                showAssociation(batch)
-            }
-        }
-    }
-
-    private fun isNewComposition(commitReading: String): Boolean {
-        val current = lastReading
-        return !current.isNullOrEmpty() && current != commitReading
-    }
-
-    private fun buildList(
-        refs: GboardRefs,
-        batch: EngineBatch,
-    ): List<Any>? {
-        val result = WeTypeCandidateRenderer.buildList(refs, batch) ?: return null
-        selectIndices = result.selectIndices
-        selectCovers = result.selectCovers
-        return result.candidates
-    }
-
-    /** Clears IME-side state only; the engine session is reset lazily by fetch(). */
-    private fun clearLocalState() {
-        synchronized(engineLock) {
-            engineReading = ""
-            engineBatch = null
-        }
-        lastReading = ""
-        selectIndices = emptyMap()
-        selectCovers = emptyMap()
-        associationIndices = emptyMap()
-    }
 
     private fun hotWordJson(word: EngineDaemon.HotWord): JSONObject = JSONObject()
         .put("id", word.id)
