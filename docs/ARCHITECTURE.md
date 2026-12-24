@@ -24,7 +24,7 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 ├── RuntimeDiagnostics：统一写入 guest runtime-status.json
 ├── EngineDaemon + NativeEngine (JNI)
 │   ├── libgwt_engine.so：fake-JNI harness (jinterop.c / jni_bridge.c)
-│   ├── candidate_queue.h / line_protocol.h / fuzzy_pinyin.h / cos_download.h
+│   ├── candidate_queue.h / candidate_cache.h / line_protocol.h / fake_jni_types.h / fuzzy_pinyin.h / cos_download.h
 │   ├── libandroi_.so：假 libandroid
 │   └── 从官方 APK 提取的 libwxhld.so / libime_net.so / 词库
 ├── WeTypePush：wetap 长连接（异步初始化 + 重试）

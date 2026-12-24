@@ -29,6 +29,7 @@
 #include "jni.h"
 #include "candidate_queue.h"
 #include "line_protocol.h"
+#include "candidate_cache.h"
 
 #define ENV_SLOTS 300
 
@@ -165,12 +166,6 @@ static int dict_skipped(const char *name) {
     return 0;
 }
 
-typedef struct { const char *name; char type; /* s,i,l,f,z,o */ char owned; const void *val; } JField;
-typedef struct JObj { unsigned long magic; const char *cls; JField f[48]; int n; } JObj;
-typedef struct { unsigned long magic; unsigned char *data; long len; } JBytes;
-#define JB_MAGIC 0x4a42595445530001UL
-#define JO_MAGIC 0x4a4f424a45435401UL
-typedef struct { const char *name; char type; const char *sig; } JIDToken;   /* jfieldID/jmethodID */
 
 static int harness_net_login(void *h, const char *device_code);
 
@@ -188,7 +183,6 @@ static int harness_net_login(void *h, const char *device_code);
  * 环境变量：WETYPE_GC_MS 宽限期（默认 3000），WETYPE_GC_OFF=1 关闭回收，
  * WETYPE_GC_DEBUG=1 打印回收统计。 */
 typedef enum { R_JOBJ, R_JARR, R_JBYTES } RKind;
-typedef struct { void **elem; int len; } JArr;
 typedef struct { void *p; RKind k; long t; int pin; } REnt;
 static pthread_mutex_t g_reg_mu = PTHREAD_MUTEX_INITIALIZER;
 static REnt *g_reg = NULL;
@@ -1566,7 +1560,6 @@ static void apply_aux_config(void) {
 }
 
 /* ---------- daemon：候选缓存与会话管理 ---------- */
-#define MAX_CAND 10000
 /* 对齐微信 i0.T1(boolean preFetch)：
  *   hardware.i.b() -> 36；
  *   alternative words keyboard (t.r) 或大屏 T9/双拼/笔画 -> 36；
@@ -1603,32 +1596,6 @@ static int g_ctype[MAX_CAND];      /* candidateType: 0/1 本地，2/3 云端 */
 static unsigned char g_cis_cloud[MAX_CAND];   /* U0: isCloudCandidate */
 static unsigned char g_cshow_icon[MAX_CAND];  /* n1: showIconInCandidateView */
 static unsigned char g_cconsume[MAX_CAND];    /* Q0: isConsume */
-
-/* 本地/云端候选分开缓存，最终显示列表按 C0996a.f 的合并语义重建。
- * g_ct/g_cid/... 仍是当前展示列表（选择、回复、BLK 共用）。 */
-typedef struct {
-    int n;
-    char txt[MAX_CAND][256];
-    char pinyin[MAX_CAND][256];
-    unsigned char *id_buf[MAX_CAND];
-    JBytes id_obj[MAX_CAND];
-    JBytes *id[MAX_CAND];
-    int cover[MAX_CAND];
-    int kind[MAX_CAND];
-    long long flag[MAX_CAND];
-    int most_likely_type[MAX_CAND];
-    int origin_kind[MAX_CAND];
-    int source[MAX_CAND];
-    long long input_scene[MAX_CAND];
-    long long cloud_service_version[MAX_CAND];
-    int icon_id[MAX_CAND];
-    unsigned char has_icon[MAX_CAND];
-    int gen_type[MAX_CAND];
-    int candidate_type[MAX_CAND];
-    unsigned char is_cloud[MAX_CAND];
-    unsigned char show_icon[MAX_CAND];
-    unsigned char is_consume[MAX_CAND];
-} CandCache;
 
 static CandCache g_local_cache;
 static CandCache g_cloud_cache;
@@ -1711,21 +1678,6 @@ static void cid_copies_clear(void) {
         g_cid_obj[i].len = 0;
         g_cid[i] = NULL;
     }
-}
-
-static void cache_clear(CandCache *c) {
-    if (!c) return;
-    int limit = c->n;
-    if (limit > MAX_CAND) limit = MAX_CAND;
-    for (int i = 0; i < limit; i++) {
-        if (c->id_buf[i]) { free(c->id_buf[i]); c->id_buf[i] = NULL; }
-        c->id_obj[i].magic = JB_MAGIC;
-        c->id_obj[i].data = NULL;
-        c->id_obj[i].len = 0;
-        c->id[i] = NULL;
-    }
-    c->n = 0;
-    c->pinyin[0][0] = 0;
 }
 
 static void daemon_reset_input_caches(void) {
