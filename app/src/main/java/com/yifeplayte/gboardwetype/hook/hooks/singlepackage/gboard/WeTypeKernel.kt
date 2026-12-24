@@ -76,6 +76,8 @@ object WeTypeKernel : BaseHook() {
     private val installed = AtomicBoolean(false)
     private val hookFailures = LinkedHashSet<String>()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val editorHost = WeTypeEditorHost { imeService }
+    private val candidateHost = WeTypeCandidateHost()
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "GboardWeTypeCloud").apply { isDaemon = true }
     }
@@ -149,34 +151,6 @@ object WeTypeKernel : BaseHook() {
 
     /** Page index before `eve.dl`, used to ignore no-op re-applies after append. */
     private val dlOldPage = ThreadLocal<Int>()
-
-    /** Gboard pageable "more candidates" holder; more candidates are appended here. */
-    @Volatile
-    private var pageableHolder: Any? = null
-
-    /** Gboard's fixed top candidate strip holder, used to check association visibility. */
-    @Volatile
-    private var candidateTopHolder: android.view.View? = null
-
-    @Volatile
-    private var lastOutput: Any? = null
-
-    @Volatile
-    private var consumerField: Field? = null
-
-    @Volatile
-    private var consumerMethod: java.lang.reflect.Method? = null
-
-    /** `aehu.d(CharSequence,int)`: Gboard's own composing-text sink. */
-    @Volatile
-    private var composingMethod: java.lang.reflect.Method? = null
-
-    /** `aehu.N(List)`: Gboard's reading-text (syllable) column consumer. */
-    @Volatile
-    private var readingMethod: java.lang.reflect.Method? = null
-
-    @Volatile
-    private var asyncList: List<Any>? = null
 
     /** Own composition state: raw input buffer, layout mode and last engine batch. */
     private val shell = WeTypeShellState()
@@ -604,7 +578,7 @@ object WeTypeKernel : BaseHook() {
                     val info = WeTypeCandidateRenderer.candidateViewHolderInfo(controller.javaClass)
                     val holder = runCatching { info.first.firstOrNull()?.get(controller) }
                         .getOrNull() as? android.view.View
-                    candidateTopHolder = holder
+                    candidateHost.setCandidateTopHolder(holder)
                     // 非空候选需要手动显示 holder（直接走 consumer 绕过了
                     // KeyboardViewController.show）。空列表时 DualCandidatesViewController.f()
                     // 会直接 return，不能只把 holder 设 GONE（那会绕过 managed 视图
@@ -617,7 +591,7 @@ object WeTypeKernel : BaseHook() {
                             controller.javaClass.getMethod("q").invoke(controller)
                         }.onFailure { Log.w("WeType hide candidates failed", it) }
                     }
-                    if (list !== asyncList) {
+                    if (!candidateHost.isOwnList(list)) {
                         if (associationVisible) {
                             // Gboard cleared/replaced the candidate view on its
                             // own (e.g. after committing); the association is no
@@ -637,9 +611,11 @@ object WeTypeKernel : BaseHook() {
                     val holders = info.first.mapNotNull { f ->
                         runCatching { f.get(controller) }.getOrNull()
                     }
-                    pageableHolder = holders.firstOrNull {
-                        it.javaClass.name.contains("PageableCandidatesHolderView")
-                    } ?: holders.getOrNull(1) ?: holders.firstOrNull()
+                    candidateHost.setPageableHolder(
+                        holders.firstOrNull {
+                            it.javaClass.name.contains("PageableCandidatesHolderView")
+                        } ?: holders.getOrNull(1) ?: holders.firstOrNull()
+                    )
                     info.second?.let { reset ->
                         for (h in holders) runCatching { reset.invoke(h) }
                     }
@@ -783,26 +759,26 @@ object WeTypeKernel : BaseHook() {
                 }
             } ?: error("output consumer field not found")
             field.isAccessible = true
-            consumerField = field
-            consumerMethod = field.type.declaredMethods.first {
+            val append = field.type.declaredMethods.first {
                 it.parameterCount == 3 &&
                     it.parameterTypes[0] == List::class.java &&
                     it.parameterTypes[2] == java.lang.Boolean.TYPE
             }.apply { isAccessible = true }
-            composingMethod = field.type.declaredMethods.firstOrNull {
+            val composing = field.type.declaredMethods.firstOrNull {
                 it.parameterCount == 3 &&
                     it.parameterTypes[0] == CharSequence::class.java &&
                     it.parameterTypes[1] == java.lang.Integer.TYPE &&
                     it.parameterTypes[2] == Any::class.java
             }?.apply { isAccessible = true }
-            readingMethod = field.type.declaredMethods.firstOrNull {
+            val reading = field.type.declaredMethods.firstOrNull {
                 it.parameterCount == 1 && it.parameterTypes[0] == List::class.java &&
                     it.returnType == java.lang.Void.TYPE
             }?.apply { isAccessible = true }
+            candidateHost.configureOutput(field, append, composing, reading)
             methods.forEach { method ->
                 method.isAccessible = true
                 method.createHook {
-                    before { param -> lastOutput = param.thisObject }
+                    before { param -> candidateHost.onOutput(param.thisObject) }
                 }
             }
         }.onFailure { hookFailure("OutputProcessor", it) }
@@ -1028,9 +1004,7 @@ object WeTypeKernel : BaseHook() {
                 }
                 postAfterFeeds {
                     commitShell(true)
-                    runCatching {
-                        imeService?.currentInputConnection?.commitText(text, 1)
-                    }
+                    editorHost.commitTextCatching(text)
                 }
                 true
             }
@@ -1039,9 +1013,7 @@ object WeTypeKernel : BaseHook() {
                 postAfterFeeds {
                     val committed = shell.hasComposition()
                     if (committed) commitShell(true)
-                    runCatching {
-                        imeService?.currentInputConnection?.commitText(text, 1)
-                    }
+                    editorHost.commitTextCatching(text)
                     if (associationVisible) clearAssociations()
                     clearLocalState()
                     val inputContext = captureInputContext(0)
@@ -1261,19 +1233,7 @@ object WeTypeKernel : BaseHook() {
         if (previous == 0L || now - previous > DOUBLE_SPACE_PERIOD_MILLIS) return false
         lastSpaceTapAt = 0L
         postShellMain {
-            val connection = imeService?.currentInputConnection ?: return@postShellMain
-            val before = runCatching {
-                connection.getTextBeforeCursor(1, 0)?.toString()
-            }.getOrNull()
-            runCatching {
-                if (before == " ") {
-                    connection.deleteSurroundingText(1, 0)
-                    connection.commitText("。", 1)
-                    Log.i("WeType double space period")
-                } else {
-                    connection.commitText(" ", 1)
-                }
-            }.onFailure { Log.w("WeType double space period failed", it) }
+            if (!editorHost.commitDoubleSpacePeriod()) return@postShellMain
             if (associationVisible) clearAssociations()
         }
         return true
@@ -1483,19 +1443,8 @@ object WeTypeKernel : BaseHook() {
     }
 
     /** Left syllable column (9-key): alternative readings of the current unit. */
-    private fun pushShellSyllables(batch: EngineBatch?) {
-        val method = readingMethod ?: return
-        val output = lastOutput ?: return
-        val consumer = runCatching { consumerField?.get(output) }.getOrNull() ?: return
-        val refs = refs ?: return
-        val list = batch?.syllables?.mapNotNull { syllable ->
-            runCatching {
-                WeTypeCandidateRenderer.createCandidate(refs, syllable, READING_MARKER, withSecondary = true)
-            }.getOrNull()
-        } ?: emptyList()
-        runCatching { method.invoke(consumer, list) }
-            .onFailure { Log.w("WeType shell syllable column failed", it) }
-    }
+    private fun pushShellSyllables(batch: EngineBatch?) =
+        candidateHost.showSyllables(refs, batch)
 
     private fun hintSyllableIndex(index: Int) {
         val daemon = engine ?: return
@@ -1660,52 +1609,21 @@ object WeTypeKernel : BaseHook() {
      * the official `WxhldApi.set_text_around_cursor` (`TextAroundCursor`).
      */
     private fun captureInputContext(reason: Int): EngineInputContext? =
-        WeTypeInputAdapter.captureInputContext(
-            imeService?.currentInputConnection,
-            reason,
-            ::clipboardText,
-        )
-
-    private fun clipboardText(): String {
-        val manager = imeService?.getSystemService(android.content.ClipboardManager::class.java)
-            ?: return ""
-        return runCatching {
-            manager.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-        }.getOrDefault("").take(WeTypeInputAdapter.MAX_CONTEXT_CHARS)
-    }
+        editorHost.captureContext(reason)
 
     private fun resetShellEmpty() {
         shell.clearComposition()
         associationVisible = false
         setShellComposing(shell.display())
-        clearEditorComposing()
+        editorHost.clearComposing()
         pushShellSyllables(null)
         clearAssociations()
         clearLocalState()
         feedExecutor.execute { engine?.reset() }
     }
 
-    /**
-     * Gboard's composing-text consumer does not necessarily touch the
-     * InputConnection when the text becomes empty, so clear the editor's
-     * composing region explicitly when a pending composition is dropped.
-     */
-    private fun clearEditorComposing() {
-        val connection = imeService?.currentInputConnection ?: return
-        runCatching {
-            connection.setComposingText("", 1)
-            connection.finishComposingText()
-        }.onFailure { Log.w("WeType clear editor composing failed", it) }
-    }
-
     /** Routes composing text through the same consumer Gboard's processors use. */
-    private fun setShellComposing(text: CharSequence) {
-        val method = composingMethod ?: return
-        val output = lastOutput ?: return
-        val consumer = runCatching { consumerField?.get(output) }.getOrNull() ?: return
-        runCatching { method.invoke(consumer, text, 1, null) }
-            .onFailure { Log.w("WeType shell composing failed", it) }
-    }
+    private fun setShellComposing(text: CharSequence) = candidateHost.setComposing(text)
 
     private fun feed(engine: PinyinEngine, text: String): EngineBatch? =
         if (shell.t9) engine.inputT9(text) else engine.input(text)
@@ -1718,13 +1636,10 @@ object WeTypeKernel : BaseHook() {
             selectCovers = emptyMap()
             emptyList()
         }
-        val output = lastOutput ?: return
-        val consumer = runCatching { consumerField?.get(output) }.getOrNull() ?: return
-        val append = consumerMethod ?: return
+        if (!candidateHost.canPublish()) return
         paging.resetForNewBatch()
-        runCatching {
-            asyncList = built
-            append.invoke(consumer, built, null, built.size > 6)
+        val result = candidateHost.publishCandidates(built, built.size > 6) ?: return
+        result.onSuccess {
             Log.i(
                 "WeType shell candidates ${built.size} input=${batch.input} " +
                     "words=${batch.words.take(4)} covers=${batch.covers.take(4)}"
@@ -1809,23 +1724,23 @@ object WeTypeKernel : BaseHook() {
                 before { param ->
                     val view = param.thisObject as? android.view.View ?: return@before
                     if (!view.javaClass.name.contains("PageableCandidatesHolderView")) return@before
-                    dlOldPage.set(pageableCurrentPage())
+                    dlOldPage.set(candidateHost.pageableCurrentPage())
                 }
                 after { param ->
                     val oldPage = dlOldPage.get() ?: return@after
                     dlOldPage.remove()
                     val view = param.thisObject as? android.view.View ?: return@after
                     if (!view.javaClass.name.contains("PageableCandidatesHolderView")) return@after
-                    val page = pageableCurrentPage()
+                    val page = candidateHost.pageableCurrentPage()
                     // dl() also runs as a no-op re-apply after holder.k(List) and
                     // during resets; only a real user page change should fetch.
                     if (!paging.shouldPrefetchPage(page, oldPage)) return@after
-                    val pageSize = pageablePageSize()
+                    val pageSize = candidateHost.pageablePageSize()
                     mainHandler.post {
                         val gen = shell.generation.get()
                         if (paging.claimPagePrefetch(
                                 page = page,
-                                loaded = pageableLoadedCount(),
+                                loaded = candidateHost.pageableLoadedCount(),
                                 pageSize = pageSize,
                                 gen = gen,
                             )
@@ -1841,44 +1756,6 @@ object WeTypeKernel : BaseHook() {
         }.onFailure { hookFailure("pageable page change", it) }
     }
 
-    private fun pageableHolderField(name: String): Any? {
-        val holder = pageableHolder ?: return null
-        return runCatching {
-            val f = holder.javaClass.getDeclaredField(name)
-            f.isAccessible = true
-            f.get(holder)
-        }.getOrNull()
-    }
-
-    /** Current page index stored in `eve.c`. */
-    private fun pageableCurrentPage(): Int {
-        val holder = pageableHolder ?: return -1
-        var cls: Class<*>? = holder.javaClass
-        while (cls != null) {
-            val f = runCatching { cls!!.getDeclaredField("c") }.getOrNull()
-            if (f != null && f.type == Int::class.javaPrimitiveType) {
-                return runCatching {
-                    f.isAccessible = true
-                    f.getInt(holder)
-                }.getOrDefault(-1)
-            }
-            cls = cls.superclass
-        }
-        return -1
-    }
-
-    /** Number of candidates currently loaded into Gboard's pageable holder. */
-    private fun pageableLoadedCount(): Int =
-        (pageableHolderField("m") as? List<*>)?.size
-            ?: (pageableHolderField("f") as? List<*>)?.size
-            ?: 0
-
-    /** Gboard page capacity (rowCount * maxCandidatesPerRow), normally 24. */
-    private fun pageablePageSize(): Int =
-        (pageableHolderField("y") as? Int)?.takeIf { it > 0 }
-            ?: (pageableHolderField("p") as? Int)?.takeIf { it > 0 }
-            ?: 24
-
     /** Fetches the next WeChat-sized batch from the engine iterator and appends it. */
     private fun requestMoreShellCandidates(
         minTotal: Int = 0,
@@ -1892,7 +1769,7 @@ object WeTypeKernel : BaseHook() {
         val request = paging.beginRequest(
             gen = gen,
             loaded = base.words.size,
-            pageableLoaded = pageableLoadedCount(),
+            pageableLoaded = candidateHost.pageableLoadedCount(),
             minTotal = minTotal,
             minPageable = minPageable,
             prefetch = prefetch,
@@ -1954,7 +1831,7 @@ object WeTypeKernel : BaseHook() {
                     if (built != null) {
                         selectIndices = oldIndices + selectIndices
                         selectCovers = oldCovers + selectCovers
-                        appendCandidatesToPageableHolder(built)
+                        candidateHost.appendPageableCandidates(built)
                         Log.i(
                             "WeType more candidates appended ${built.size} " +
                                 "total=${shell.batch?.words?.size ?: 0} input=${more.input}"
@@ -1967,7 +1844,7 @@ object WeTypeKernel : BaseHook() {
                 pushShellSyllables(shell.batch)
                 paging.complete(gen)
                 val loadedNow = shell.batch?.words?.size ?: 0
-                val continuation = paging.continuation(loadedNow, pageableLoadedCount())
+                val continuation = paging.continuation(loadedNow, candidateHost.pageableLoadedCount())
                 if (continuation != null) {
                     requestMoreShellCandidates(
                         minTotal = continuation.minTotal,
@@ -1978,33 +1855,12 @@ object WeTypeKernel : BaseHook() {
         }
     }
 
-    private fun appendCandidatesToPageableHolder(candidates: List<Any>) {
-        if (candidates.isEmpty()) return
-        val holder = pageableHolder ?: return
-        val method = runCatching {
-            holder.javaClass.getMethod("k", List::class.java)
-        }.getOrNull() ?: runCatching {
-            holder.javaClass.methods.firstOrNull {
-                it.name == "k" && it.parameterCount == 1 &&
-                    it.parameterTypes[0] == List::class.java
-            }
-        }.getOrNull()
-        if (method == null) {
-            Log.w("WeType append more candidates: holder k(List) not found")
-            return
-        }
-        runCatching {
-            method.isAccessible = true
-            method.invoke(holder, candidates)
-        }.onFailure { Log.w("WeType append more candidates failed", it) }
-    }
-
     private fun commitShell(
         withComposition: Boolean,
         wordOverride: String? = null,
         indexOverride: Int? = null,
     ) {
-        val connection = imeService?.currentInputConnection ?: return
+        if (!editorHost.hasConnection()) return
         pendingCommitContext = null
         val plan = shell.planCommit(
             wordOverride = wordOverride,
@@ -2015,12 +1871,7 @@ object WeTypeKernel : BaseHook() {
         when (plan.kind) {
             WeTypeShellState.CommitKind.FINISH_ONLY -> {
                 // Nothing pending, only converted segments: finish the composition.
-                if (withComposition) {
-                    connection.setComposingText(plan.text, 1)
-                    connection.finishComposingText()
-                } else {
-                    connection.commitText(plan.text, 1)
-                }
+                editorHost.commitWithComposition(plan.text, withComposition)
                 setShellComposing("")
                 pushShellSyllables(null)
                 clearAssociations()
@@ -2046,12 +1897,7 @@ object WeTypeKernel : BaseHook() {
                 pendingCommit = PendingCommit(plan.word, plan.index)
             }
             WeTypeShellState.CommitKind.FULL -> {
-                if (withComposition) {
-                    connection.setComposingText(plan.text, 1)
-                    connection.finishComposingText()
-                } else {
-                    connection.commitText(plan.text, 1)
-                }
+                editorHost.commitWithComposition(plan.text, withComposition)
                 setShellComposing("")
                 pushShellSyllables(null)
                 clearAssociations()
@@ -2068,7 +1914,7 @@ object WeTypeKernel : BaseHook() {
         pendingCommit = null
         associationVisible = false
         setShellComposing("")
-        clearEditorComposing()
+        editorHost.clearComposing()
         pushShellSyllables(null)
         clearAssociations()
         clearLocalState()
@@ -2077,11 +1923,11 @@ object WeTypeKernel : BaseHook() {
 
     /** Commits the typed letters as-is (Enter while a pinyin composition pends). */
     private fun commitShellRaw() {
-        val connection = imeService?.currentInputConnection ?: return
+        if (!editorHost.hasConnection()) return
         val text = shell.rawCommitText()
         if (text.isEmpty()) return
         shell.clearComposition()
-        connection.commitText(text, 1)
+        editorHost.commitText(text)
         setShellComposing("")
         pushShellSyllables(null)
         associationVisible = false
@@ -2175,19 +2021,15 @@ object WeTypeKernel : BaseHook() {
     private fun publishCandidates(reading: String, batch: EngineBatch) {
         if (lastReading != reading) return
         val refs = refs ?: return
-        val output = lastOutput ?: return
-        val consumer = runCatching { consumerField?.get(output) }.getOrNull() ?: return
-        val append = consumerMethod ?: return
+        if (!candidateHost.canPublish()) return
         val built = buildList(refs, batch) ?: run {
             selectIndices = emptyMap()
             selectCovers = emptyMap()
             emptyList()
         }
-        runCatching {
-            asyncList = built
-            append.invoke(consumer, built, null, built.size > 6)
-            Log.i("WeType cloud refresh shown ${built.size}")
-        }.onFailure { Log.w("WeType cloud refresh render failed", it) }
+        candidateHost.publishCandidates(built, built.size > 6)
+            ?.onSuccess { Log.i("WeType cloud refresh shown ${built.size}") }
+            ?.onFailure { Log.w("WeType cloud refresh render failed", it) }
     }
 
     /** Hides the next-word association strip without touching the editor text. */
@@ -2195,13 +2037,8 @@ object WeTypeKernel : BaseHook() {
         associationEpoch++
         associationIndices = emptyMap()
         associationVisible = false
-        val output = lastOutput ?: return
-        val consumer = runCatching { consumerField?.get(output) }.getOrNull() ?: return
-        val append = consumerMethod ?: return
-        val empty = emptyList<Any>()
-        asyncList = empty
-        runCatching { append.invoke(consumer, empty, null, false) }
-            .onFailure { Log.w("WeType clear associations failed", it) }
+        val result = candidateHost.hideAssociations() ?: return
+        result.onFailure { Log.w("WeType clear associations failed", it) }
         Log.i("WeType associations hidden")
     }
 
@@ -2209,10 +2046,7 @@ object WeTypeKernel : BaseHook() {
     private fun showAssociation(batch: EngineBatch) {
         if (!XSharedPreferences.getBoolean(ASSOCIATION_SWITCH, true)) return
         val refs = refs ?: return
-        val output = lastOutput ?: return
-        val field = consumerField ?: return
-        val consumer = field.get(output) ?: return
-        val append = consumerMethod ?: return
+        if (!candidateHost.canPublish()) return
         val built = ArrayList<Any>()
         val seen = HashSet<String>()
         val indexMap = LinkedHashMap<String, Int>()
@@ -2228,20 +2062,17 @@ object WeTypeKernel : BaseHook() {
         if (built.isEmpty()) return
         associationEpoch++
         associationIndices = indexMap
-        runCatching {
-            asyncList = built
-            append.invoke(consumer, built, null, false)
-            associationVisible = true
-            Log.i("WeType association shown ${built.size}")
-        }.onFailure { Log.w("WeType association render failed", it) }
+        candidateHost.showAssociations(built)
+            ?.onSuccess {
+                associationVisible = true
+                Log.i("WeType association shown ${built.size}")
+            }
+            ?.onFailure { Log.w("WeType association render failed", it) }
         requestCloudAssociation()
     }
 
     /** True when the association strip is actually displayed to the user. */
-    private fun isAssociationVisible(): Boolean {
-        val holder = candidateTopHolder ?: return false
-        return holder.visibility == android.view.View.VISIBLE && holder.isShown
-    }
+    private fun isAssociationVisible(): Boolean = candidateHost.isAssociationVisible()
 
     /** Late cloud result: refresh input candidates or association strip. */
     private fun onEngineCloudEvent() {
