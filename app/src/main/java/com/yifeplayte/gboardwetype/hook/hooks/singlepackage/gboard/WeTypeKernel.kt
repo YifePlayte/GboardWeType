@@ -222,8 +222,6 @@ object WeTypeKernel : BaseHook() {
      */
     private val shellSegments = ArrayList<ShellSegment>()
 
-    private data class ShellSegment(val word: String, val raw: String, val fed: String)
-
     /** Letters actually fed to the engine (T9 expands digits to key groups). */
     private val shellFed = StringBuilder()
 
@@ -630,7 +628,7 @@ object WeTypeKernel : BaseHook() {
             readingMethod.createHook {
                     after { param ->
                         val reading = ((param.result as? CharSequence)?.toString() ?: "")
-                            .let(::normalize)
+                            .let(WeTypeShellFormatter::normalize)
                         val t9 = param.thisObject.javaClass.name
                             .endsWith("HmmPinyinT9DecodeProcessor")
                         if (t9 != t9Mode) {
@@ -1341,7 +1339,7 @@ object WeTypeKernel : BaseHook() {
                         // Syllable hint undo can change the pending input to a
                         // different spelling/length (e.g. cesui -> ceshi); trust
                         // the engine event input and resync the adapter state.
-                        val synced = if (shellT9) t9DigitsOf(input) else input.filter { it in 'a'..'z' }
+                        val synced = if (shellT9) WeTypeShellFormatter.t9DigitsOf(input) else input.filter { it in 'a'..'z' }
                         if (synced.isNotEmpty()) {
                             if (shellT9) {
                                 shellFed.setLength(0)
@@ -1349,7 +1347,7 @@ object WeTypeKernel : BaseHook() {
                                 shellBuffer.setLength(0)
                                 shellBuffer.append(synced)
                             } else {
-                                replaceShellFedLetters(synced)
+                                setShellFedLetters(synced)
                             }
                             Log.i("WeType state resynced via drop_last input=$input")
                         } else {
@@ -1646,75 +1644,12 @@ object WeTypeKernel : BaseHook() {
         }
     }
 
-    /** Composing strip: T9 shows the predicted pinyin; 26-key shows typed letters. */
-    /** Pending pinyin (or T9 prediction) of the uncommitted part. */
-    private fun pendingDisplay(): String {
-        val raw = shellBuffer.toString()
-        val pinyin = shellBatch?.pinyin?.takeIf { it.isNotBlank() } ?: return raw
-        val display = if (shellT9) {
-            pinyin
-        } else {
-            // 26 键仅当引擎拼音与输入字母一致时采用引擎音节空格；
-            // 纠错/提示改写不一致时仍显示原始输入。
-            if (pinyin.replace(" ", "") != raw.filter { it in 'a'..'z' }) return raw
-            pinyin
-        }
-        return insertShellSeparators(display)
-    }
-
-    /**
-     * Inserts shell separators into the displayed pinyin; 9 键与 26 键共用。
-     * 按每个 `'` 之前已送按键数映射到拼音字母位置；若该位置引擎已有音节
-     * 空格则用 `'` 替换空格（`xi an` → `xi'an`），末尾分隔符直接追加
-     * （`ce shi'`）。
-     */
-    private fun insertShellSeparators(pinyin: String): String {
-        if ('\'' !in shellBuffer) return pinyin
-        val sepPositions = ArrayList<Int>()
-        var fed = 0
-        for (ch in shellBuffer) {
-            if (ch == '\'') sepPositions.add(fed) else fed++
-        }
-        if (sepPositions.isEmpty()) return pinyin
-        val out = StringBuilder(pinyin.length + sepPositions.size)
-        var letters = 0
-        var sepIndex = 0
-        while (sepIndex < sepPositions.size && sepPositions[sepIndex] == 0) {
-            out.append('\'')
-            sepIndex++
-        }
-        var skipSpace = false
-        for (ch in pinyin) {
-            if (skipSpace && ch == ' ') {
-                skipSpace = false
-                continue
-            }
-            skipSpace = false
-            out.append(ch)
-            if (ch in 'a'..'z' || ch in 'A'..'Z') {
-                letters++
-                var inserted = false
-                while (sepIndex < sepPositions.size && sepPositions[sepIndex] == letters) {
-                    out.append('\'')
-                    sepIndex++
-                    inserted = true
-                }
-                if (inserted) skipSpace = true
-            }
-        }
-        while (sepIndex < sepPositions.size) {
-            out.append('\'')
-            sepIndex++
-        }
-        return out.toString()
-    }
-
     private fun shellCommittedText(): String =
         if (shellSegments.isEmpty()) "" else shellSegments.joinToString("") { it.word }
 
     /** Composing strip: chosen segments + pending pinyin (Gboard's decoded text). */
     private fun shellDisplay(): String {
-        val pending = pendingDisplay()
+        val pending = WeTypeShellFormatter.pendingDisplay(shellBuffer.toString(), shellBatch?.pinyin, shellT9)
         val committed = shellCommittedText()
         return when {
             committed.isEmpty() -> pending
@@ -1740,37 +1675,10 @@ object WeTypeKernel : BaseHook() {
             .onFailure { Log.w("WeType shell syllable column failed", it) }
     }
 
-    /** Maps ASCII letters to T9 key digits (abc->2 ... wxyz->9). */
-    private fun t9DigitsOf(letters: String): String {
-        val groups = arrayOf("abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz")
-        val out = StringBuilder(letters.length)
-        for (raw in letters) {
-            val ch = raw.lowercaseChar()
-            for (i in groups.indices) {
-                if (ch in groups[i]) {
-                    out.append(('2' + i))
-                    break
-                }
-            }
-        }
-        return out.toString()
-    }
-
-    /** Replaces the fed letters inside shellBuffer, preserving separator characters. */
-    private fun replaceShellFedLetters(newFed: String) {
-        val raw = shellBuffer.toString()
-        val out = StringBuilder(raw.length + newFed.length)
-        var idx = 0
-        for (ch in raw) {
-            if (ch in 'a'..'z') {
-                if (idx < newFed.length) out.append(newFed[idx++])
-            } else {
-                out.append(ch)
-            }
-        }
-        while (idx < newFed.length) out.append(newFed[idx++])
+    private fun setShellFedLetters(newFed: String) {
+        val raw = WeTypeShellFormatter.replaceFedLetters(shellBuffer.toString(), newFed)
         shellBuffer.setLength(0)
-        shellBuffer.append(out)
+        shellBuffer.append(raw)
         shellFed.setLength(0)
         shellFed.append(newFed)
     }
@@ -1793,7 +1701,7 @@ object WeTypeKernel : BaseHook() {
                 if (!shellT9 && hintedInput.isNotEmpty()) {
                     // Engine's PendingInput is authoritative after a syllable
                     // hint (e.g. ceshi -> cesui); mirror it in both buffers.
-                    replaceShellFedLetters(hintedInput)
+                    setShellFedLetters(hintedInput)
                 } else {
                     shellFed.setLength(0)
                     shellFed.append(letters)
@@ -2375,10 +2283,10 @@ object WeTypeKernel : BaseHook() {
             // composition (shown before the remaining pinyin) until the whole
             // input is resolved; nothing is committed to the editor yet.
             shellSegments.add(
-                ShellSegment(word, coveredShellBuffer(cover), shellFed.substring(0, cover))
+                ShellSegment(word, WeTypeShellFormatter.coveredBuffer(shellBuffer.toString(), cover, shellT9), shellFed.substring(0, cover))
             )
             val restFed = shellFed.substring(cover)
-            val rest = remainingShellBuffer(cover)
+            val rest = WeTypeShellFormatter.remainingBuffer(shellBuffer.toString(), cover, shellT9)
             shellBuffer.setLength(0)
             shellBuffer.append(rest)
             shellFed.setLength(0)
@@ -2437,7 +2345,7 @@ object WeTypeKernel : BaseHook() {
     private fun commitShellRaw() {
         val connection = imeService?.currentInputConnection ?: return
         val pendingRaw = if (shellT9) {
-            pendingDisplay().filter { it in 'a'..'z' || it in 'A'..'Z' }
+            WeTypeShellFormatter.pendingDisplay(shellBuffer.toString(), shellBatch?.pinyin, shellT9).filter { it in 'a'..'z' || it in 'A'..'Z' }
         } else {
             shellBuffer.filter { it in 'a'..'z' || it in 'A'..'Z' }
         }
@@ -2459,36 +2367,6 @@ object WeTypeKernel : BaseHook() {
             feedExecutor.execute { engine?.setInputContext(inputContext) }
         }
         Log.i("WeType shell raw committed $text")
-    }
-
-    /** Drops the first [cover] fed characters (letters or digits) from the buffer. */
-    private fun remainingShellBuffer(cover: Int): String {
-        val raw = shellBuffer.toString()
-        val out = StringBuilder(raw.length)
-        var seen = 0
-        for (ch in raw) {
-            val fed = if (shellT9) ch.isDigit() else ch in 'a'..'z'
-            if (fed && seen < cover) {
-                seen++
-                continue
-            }
-            out.append(ch)
-        }
-        return out.toString().trimStart('\'')
-    }
-
-    /** Raw keys consumed by the first [cover] fed characters (letters or digits). */
-    private fun coveredShellBuffer(cover: Int): String {
-        val raw = shellBuffer.toString()
-        val out = StringBuilder(raw.length)
-        var seen = 0
-        for (ch in raw) {
-            if (seen >= cover) break
-            val fed = if (shellT9) ch.isDigit() else ch in 'a'..'z'
-            if (fed) seen++
-            out.append(ch)
-        }
-        return out.toString().trimEnd('\'')
     }
 
     private fun hasShellComposition(): Boolean =
@@ -2723,9 +2601,6 @@ object WeTypeKernel : BaseHook() {
         selectCovers = emptyMap()
         associationIndices = emptyMap()
     }
-
-    private fun normalize(value: String): String =
-        value.lowercase().filter { it in 'a'..'z' }
 
     private fun hotWordJson(word: EngineDaemon.HotWord): JSONObject = JSONObject()
         .put("id", word.id)

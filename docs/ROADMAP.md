@@ -31,7 +31,7 @@
 
 ## Phase 3：拆巨型文件与兼容层
 
-- [ ] **拆 `WeTypeKernel`**：已拆出 `WeTypeCloudRuntime`（生命周期/广播桥/推送/设备组/运行诊断）、`WeTypeCandidateRenderer`（候选对象构建/反射检查）与 `WeTypeInputAdapter`（按键解析/会话 profile/输入上下文）；组合状态机仍在 `WeTypeKernel`。
+- [ ] **拆 `WeTypeKernel`**：已拆出 `WeTypeCloudRuntime`（生命周期/广播桥/推送/设备组/运行诊断）、`WeTypeCandidateRenderer`（候选对象构建/反射检查）、`WeTypeInputAdapter`（按键解析/会话 profile/输入上下文）与 `WeTypeShellFormatter`（组合缓冲显示/分隔符/T9/切片纯函数）；组合状态机仍在 `WeTypeKernel`。
 - [x] **拆 `ClipboardSync`**：状态决策在 `ClipboardPolicy`/`MediaTaskGate`，媒体传输/加解密在 `ClipboardMedia`，MediaStore 存储在 `ClipboardImageStore`；`ClipboardSync` 只保留同步编排与剪贴板应用。
 - [x] **拆 `WeChatPairing`**：codec/transport/identity/API 已拆分：`WeChatCodec`（编解码/签名）、`WeChatTransport`（HTTP）、`WeChatIdentity` + `WeChatIdentityManager`（身份模型/注册/配对/迁移）、`WeChatPairing`（4814 API facade），协议常量统一在 `WeTypeProtocol`。
 - [ ] **拆 `jinterop.c`**：已拆出 `candidate_queue.h`/`line_protocol.h`/`candidate_cache.h`/`fake_jni_types.h`，网络/COS 桥在 `jni_bridge.c`/`cos_download.h`；JNI 表函数与命令协议主体仍在 `jinterop.c`。

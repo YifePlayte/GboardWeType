@@ -18,6 +18,7 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 ├── LSPosed 注入 WeTypeKernel
 │   ├── WeTypeCandidateRenderer（候选对象构建/反射）
 │   ├── WeTypeInputAdapter（按键解析/会话 profile/输入上下文）
+│   ├── WeTypeShellFormatter（组合显示/分隔符/T9/缓冲切片）
 │   ├── WeTypeCloudRuntime（推送/设备组/广播/运行诊断）
 │   └── GboardCompatibility（版本检查，失败禁用内核并提示）
 ├── DexKitCache：解析 Gboard 内部类与字段
