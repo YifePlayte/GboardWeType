@@ -96,7 +96,6 @@ object WeTypeKernel : BaseHook() {
     private val feedExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "GboardWeTypeFeed").apply { isDaemon = true }
     }
-    private val shellGeneration = java.util.concurrent.atomic.AtomicInteger()
     /** Commits queued on [feedExecutor] but not yet applied on the main thread. */
     private val pendingCommits = java.util.concurrent.atomic.AtomicInteger()
 
@@ -211,29 +210,8 @@ object WeTypeKernel : BaseHook() {
     @Volatile
     private var asyncList: List<Any>? = null
 
-    // Own composition state: raw input buffer, layout mode and last engine batch.
-    private val shellBuffer = StringBuilder()
-
-    /**
-     * Words already chosen while the rest of the input is still pending.
-     * Gboard's native decoder keeps converted segments inside the composition
-     * (composing text shows "测试 yi'xia..." and nothing is committed to the
-     * editor until the whole composition finishes), so keep them until commit.
-     */
-    private val shellSegments = ArrayList<ShellSegment>()
-
-    /** Letters actually fed to the engine (T9 expands digits to key groups). */
-    private val shellFed = StringBuilder()
-
-
-    @Volatile
-    private var shellT9 = false
-
-    @Volatile
-    private var shellBatch: EngineBatch? = null
-
-    @Volatile
-    private var shellPending = 0
+    /** Own composition state: raw input buffer, layout mode and last engine batch. */
+    private val shell = WeTypeShellState()
 
     @Volatile
     private var subtypeLanguage: String = ""
@@ -747,7 +725,7 @@ object WeTypeKernel : BaseHook() {
                     val clearAll = refs.actions["CLEAR_ALL"]
                     if (eventCodeOf(event) == clearAll && isChineseInput()) {
                         mainHandler.post {
-                            if (hasShellComposition()) {
+                            if (shell.hasComposition()) {
                                 Log.i("WeType clear all")
                                 clearShellComposition()
                             }
@@ -930,8 +908,8 @@ object WeTypeKernel : BaseHook() {
                 } else {
                     selectIndices[word]
                 }
-                if (isChineseInput() && (shellBuffer.isNotEmpty() || marker == SEQ_MARKER)) {
-                    val withComposition = shellBuffer.isNotEmpty()
+                if (isChineseInput() && (shell.buffer.isNotEmpty() || marker == SEQ_MARKER)) {
+                    val withComposition = shell.buffer.isNotEmpty()
                     postAfterFeeds {
                         commitShell(withComposition, word, index)
                     }
@@ -1068,7 +1046,7 @@ object WeTypeKernel : BaseHook() {
             // 有组合时先提交候选再插入字面数字，否则交给 Gboard 原生插入。
             val text = softKey.data as? String ?: return false
             if (text.isEmpty()) return false
-            if (!hasShellComposition()) return false
+            if (!shell.hasComposition()) return false
             postAfterFeeds {
                 commitShell(true)
                 runCatching {
@@ -1086,7 +1064,7 @@ object WeTypeKernel : BaseHook() {
             softKey.text?.firstOrNull()?.let { it in 'A'..'Z' } == true -> {
             val text = softKey.text
             postAfterFeeds {
-                val committed = hasShellComposition()
+                val committed = shell.hasComposition()
                 if (committed) commitShell(true)
                 runCatching {
                     imeService?.currentInputConnection?.commitText(text, 1)
@@ -1106,18 +1084,18 @@ object WeTypeKernel : BaseHook() {
         }
         softKey.code in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9 ||
             softKey.code in android.view.KeyEvent.KEYCODE_A..android.view.KeyEvent.KEYCODE_Z -> {
-            shellPending++
+            shell.pending++
             postShellMain {
                 try {
                     appendShellKey(softKey)
                 } finally {
-                    if (shellPending > 0) shellPending--
+                    if (shell.pending > 0) shell.pending--
                 }
             }
             true
         }
         softKey.code == android.view.KeyEvent.KEYCODE_SPACE -> {
-            if (hasShellComposition()) {
+            if (shell.hasComposition()) {
                 lastSpaceTapAt = 0L
                 postAfterFeeds { commitShell(true) }
                 true
@@ -1128,7 +1106,7 @@ object WeTypeKernel : BaseHook() {
             }
         }
         softKey.code == android.view.KeyEvent.KEYCODE_DEL -> {
-            if (hasShellComposition()) {
+            if (shell.hasComposition()) {
                 postShellMain { backspaceShell() }
                 true
             } else {
@@ -1157,7 +1135,7 @@ object WeTypeKernel : BaseHook() {
             softKey.code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> {
             // 回车：组合中的拼音未选词时，直接把原始字母串上屏（官方行为），
             // 不提交候选，也不把回车本身再交给编辑器。
-            if (hasShellComposition()) {
+            if (shell.hasComposition()) {
                 postAfterFeeds { commitShellRaw() }
                 true
             } else {
@@ -1170,7 +1148,7 @@ object WeTypeKernel : BaseHook() {
         }
         softKey.code == refs.actions["PLAIN_TEXT"] || softKey.code == refs.actions["ALPHABET"] -> {
             val text = softKey.data as? String ?: return false
-            if (text.isEmpty() || !hasShellComposition()) return false
+            if (text.isEmpty() || !shell.hasComposition()) return false
             val mapped = refs.punctuation.convert(text)
             postAfterFeeds {
                 commitShell(true)
@@ -1180,7 +1158,7 @@ object WeTypeKernel : BaseHook() {
             }
             true
         }
-        softKey.code == android.view.KeyEvent.KEYCODE_APOSTROPHE && hasShellComposition() -> {
+        softKey.code == android.view.KeyEvent.KEYCODE_APOSTROPHE && shell.hasComposition() -> {
             // Gboard 中文在组合中把 Shift 键换成「分词」键（KEYCODE_APOSTROPHE）。
             // 26 键/9 键都向引擎发送官方 process_input "u '"，让引擎按分词边界
             // 重新切分（如 xi'an → 西安，而不是 xian → 先）；组合串保留 ' 显示。
@@ -1193,18 +1171,18 @@ object WeTypeKernel : BaseHook() {
 
     private fun appendShellSeparator() {
         val daemon = engine ?: return
-        if (shellBuffer.isEmpty() && shellSegments.isEmpty()) return
-        shellBuffer.append('\'')
+        if (shell.buffer.isEmpty() && shell.segments.isEmpty()) return
+        shell.buffer.append('\'')
         associationVisible = false
-        val gen = shellGeneration.incrementAndGet()
-        setShellComposing(shellDisplay())
+        val gen = shell.generation.incrementAndGet()
+        setShellComposing(shell.display())
         feedExecutor.execute {
             val batch = runCatching { daemon.separator() }.getOrNull()
             mainHandler.post {
-                if (gen != shellGeneration.get()) return@post
+                if (gen != shell.generation.get()) return@post
                 if (batch != null) {
-                    shellBatch = batch
-                    setShellComposing(shellDisplay())
+                    shell.batch = batch
+                    setShellComposing(shell.display())
                     pushShellSyllables(batch)
                     pushShellCandidates()
                 } else {
@@ -1229,9 +1207,9 @@ object WeTypeKernel : BaseHook() {
                 val digit = if (softKey.code == android.view.KeyEvent.KEYCODE_0) '0'
                     else ('1' + (softKey.code - android.view.KeyEvent.KEYCODE_1))
                 if (digit !in '2'..'9') return
-                if (shellBuffer.isEmpty()) {
-                    shellT9 = true
-                } else if (!shellT9) {
+                if (shell.buffer.isEmpty()) {
+                    shell.t9 = true
+                } else if (!shell.t9) {
                     // Layout switched mid-composition; do not append T9 digits
                     // to a 26-key letter buffer.
                     return
@@ -1239,9 +1217,9 @@ object WeTypeKernel : BaseHook() {
                 digit
             }
             else -> {
-                if (shellBuffer.isEmpty()) {
-                    shellT9 = false
-                } else if (shellT9) {
+                if (shell.buffer.isEmpty()) {
+                    shell.t9 = false
+                } else if (shell.t9) {
                     // Layout switched mid-composition; do not append letters
                     // to a T9 digit buffer.
                     return
@@ -1264,7 +1242,7 @@ object WeTypeKernel : BaseHook() {
      */
     private fun backspaceShell() {
         val daemon = engine ?: return
-        if (shellBuffer.isEmpty() && shellSegments.isEmpty()) return
+        if (shell.buffer.isEmpty() && shell.segments.isEmpty()) return
         // Serialize behind pending engine feeds (e.g. a syllable hint whose
         // result updates shell state on the main thread): take the state
         // snapshot on the main thread after earlier feed tasks have posted
@@ -1277,15 +1255,15 @@ object WeTypeKernel : BaseHook() {
             var trailingSeparator = false
             var empty = false
             mainHandler.post {
-                if (shellBuffer.isEmpty() && shellSegments.isEmpty()) {
+                if (shell.buffer.isEmpty() && shell.segments.isEmpty()) {
                     empty = true
                 } else {
-                    gen = shellGeneration.incrementAndGet()
-                    beforeFed = shellFed.toString()
-                    lastSegment = shellSegments.lastOrNull()
-                    val last = shellBuffer.lastOrNull()
+                    gen = shell.generation.incrementAndGet()
+                    beforeFed = shell.fed.toString()
+                    lastSegment = shell.segments.lastOrNull()
+                    val last = shell.buffer.lastOrNull()
                     trailingSeparator = last != null &&
-                        !(if (shellT9) last in '2'..'9' else last in 'a'..'z')
+                        !(if (shell.t9) last in '2'..'9' else last in 'a'..'z')
                 }
                 latch.countDown()
             }
@@ -1293,7 +1271,7 @@ object WeTypeKernel : BaseHook() {
             if (empty) return@execute
             val dropped = runCatching { daemon.dropLast(1) }.getOrNull()
             mainHandler.post {
-                if (gen != shellGeneration.get()) return@post
+                if (gen != shell.generation.get()) return@post
                 if (dropped == null) {
                     Log.w("WeType backspace drop_last failed")
                     return@post
@@ -1301,53 +1279,53 @@ object WeTypeKernel : BaseHook() {
                 val input = dropped.input
                 val seg = lastSegment
                 fun matches(expected: String): Boolean =
-                    if (shellT9) input.length == expected.length else input == expected
+                    if (shell.t9) input.length == expected.length else input == expected
                 when {
                     trailingSeparator -> {
                         // 分词键已送引擎（pending input 中的分隔符）；drop_last
                         // 删除该分隔符后本地也移除末尾的 '，已送字母/数字不变。
-                        if (shellBuffer.isNotEmpty()) {
-                            val last = shellBuffer.last()
-                            val fed = if (shellT9) last in '2'..'9' else last in 'a'..'z'
-                            if (!fed) shellBuffer.setLength(shellBuffer.length - 1)
+                        if (shell.buffer.isNotEmpty()) {
+                            val last = shell.buffer.last()
+                            val fed = if (shell.t9) last in '2'..'9' else last in 'a'..'z'
+                            if (!fed) shell.buffer.setLength(shell.buffer.length - 1)
                         }
                         Log.i("WeType separator removed via drop_last")
                     }
                     seg != null && matches(seg.fed + beforeFed) -> {
-                        shellSegments.removeAt(shellSegments.lastIndex)
-                        shellBuffer.insert(0, seg.raw)
-                        shellFed.insert(0, seg.fed)
+                        shell.segments.removeAt(shell.segments.lastIndex)
+                        shell.buffer.insert(0, seg.raw)
+                        shell.fed.insert(0, seg.fed)
                         Log.i("WeType segment undone via drop_last word=${seg.word}")
                     }
                     matches(beforeFed) -> {
                         Log.i("WeType hint/op undone via drop_last")
                     }
                     beforeFed.isNotEmpty() && matches(beforeFed.dropLast(1)) -> {
-                        var idx = shellBuffer.length - 1
+                        var idx = shell.buffer.length - 1
                         while (idx >= 0) {
-                            val c = shellBuffer[idx]
-                            val fed = if (shellT9) c in '2'..'9' else c in 'a'..'z'
+                            val c = shell.buffer[idx]
+                            val fed = if (shell.t9) c in '2'..'9' else c in 'a'..'z'
                             if (fed) {
-                                shellBuffer.deleteCharAt(idx)
+                                shell.buffer.deleteCharAt(idx)
                                 break
                             }
                             idx--
                         }
-                        if (shellFed.isNotEmpty()) shellFed.setLength(shellFed.length - 1)
+                        if (shell.fed.isNotEmpty()) shell.fed.setLength(shell.fed.length - 1)
                     }
                     else -> {
                         // Syllable hint undo can change the pending input to a
                         // different spelling/length (e.g. cesui -> ceshi); trust
                         // the engine event input and resync the adapter state.
-                        val synced = if (shellT9) WeTypeShellFormatter.t9DigitsOf(input) else input.filter { it in 'a'..'z' }
+                        val synced = if (shell.t9) WeTypeShellFormatter.t9DigitsOf(input) else input.filter { it in 'a'..'z' }
                         if (synced.isNotEmpty()) {
-                            if (shellT9) {
-                                shellFed.setLength(0)
-                                shellFed.append(synced)
-                                shellBuffer.setLength(0)
-                                shellBuffer.append(synced)
+                            if (shell.t9) {
+                                shell.fed.setLength(0)
+                                shell.fed.append(synced)
+                                shell.buffer.setLength(0)
+                                shell.buffer.append(synced)
                             } else {
-                                setShellFedLetters(synced)
+                                shell.replaceFed(synced)
                             }
                             Log.i("WeType state resynced via drop_last input=$input")
                         } else {
@@ -1356,12 +1334,12 @@ object WeTypeKernel : BaseHook() {
                         }
                     }
                 }
-                if (shellBuffer.isEmpty() && shellSegments.isEmpty()) {
+                if (shell.buffer.isEmpty() && shell.segments.isEmpty()) {
                     resetShellEmpty()
                     return@post
                 }
-                shellBatch = dropped
-                setShellComposing(shellDisplay())
+                shell.batch = dropped
+                setShellComposing(shell.display())
                 pushShellSyllables(dropped)
                 pushShellCandidates()
             }
@@ -1443,34 +1421,34 @@ object WeTypeKernel : BaseHook() {
 
     private fun appendShellChar(ch: Char) {
         val daemon = engine ?: return
-        if (shellT9 && ch !in '2'..'9') return
-        val first = shellBuffer.isEmpty()
+        if (shell.t9 && ch !in '2'..'9') return
+        val first = shell.buffer.isEmpty()
         val inputContext = if (first) captureInputContext(0) else null
-        shellBuffer.append(ch)
-        shellFed.append(ch)
+        shell.buffer.append(ch)
+        shell.fed.append(ch)
         associationVisible = false
-        val gen = shellGeneration.incrementAndGet()
-        shellPending++
-        setShellComposing(shellDisplay())
+        val gen = shell.generation.incrementAndGet()
+        shell.pending++
+        setShellComposing(shell.display())
         feedExecutor.execute {
             try {
                 if (first) {
                     applyEngineSwitches(daemon)
-                    daemon.setKeyboardType(shellT9)
+                    daemon.setKeyboardType(shell.t9)
                     daemon.reset()
                     inputContext?.let { daemon.setInputContext(it) }
                 }
                 val batch = feed(daemon, ch.toString())
                 mainHandler.post {
-                    if (gen == shellGeneration.get()) {
-                        shellBatch = batch
-                        setShellComposing(shellDisplay())
+                    if (gen == shell.generation.get()) {
+                        shell.batch = batch
+                        setShellComposing(shell.display())
                         pushShellSyllables(batch)
                         pushShellCandidates()
                     }
                 }
             } finally {
-                mainHandler.post { if (shellPending > 0) shellPending-- }
+                mainHandler.post { if (shell.pending > 0) shell.pending-- }
             }
         }
     }
@@ -1497,7 +1475,7 @@ object WeTypeKernel : BaseHook() {
             pendingCommit = null
             val commitContext = pendingCommitContext
             pendingCommitContext = null
-            val commitGen = shellGeneration.get()
+            val commitGen = shell.generation.get()
             var association: EngineBatch? = null
             var remaining: EngineBatch? = null
             if (commit != null) {
@@ -1520,12 +1498,12 @@ object WeTypeKernel : BaseHook() {
                     if (nextRemaining != null) {
                         // A short word was taken: keep the rest composing with its
                         // refreshed candidates instead of clearing the input.
-                        shellBatch = nextRemaining
-                        setShellComposing(shellDisplay())
+                        shell.batch = nextRemaining
+                        setShellComposing(shell.display())
                         pushShellSyllables(nextRemaining)
                         pushShellCandidates()
                     } else if (nextAssociation != null && !nextAssociation.isEmpty &&
-                        commitGen == shellGeneration.get()
+                        commitGen == shell.generation.get()
                     ) {
                         showAssociation(nextAssociation)
                     }
@@ -1614,16 +1592,16 @@ object WeTypeKernel : BaseHook() {
             scheduleEngineRetry(daemon)
             return
         }
-        shellT9 = false
-        shellSegments.clear()
-        shellBuffer.setLength(0)
-        shellBuffer.append(letters)
-        shellFed.setLength(0)
-        shellFed.append(letters)
+        shell.t9 = false
+        shell.segments.clear()
+        shell.buffer.setLength(0)
+        shell.buffer.append(letters)
+        shell.fed.setLength(0)
+        shell.fed.append(letters)
         associationVisible = false
         val inputContext = captureInputContext(0)
-        val gen = shellGeneration.incrementAndGet()
-        setShellComposing(shellDisplay())
+        val gen = shell.generation.incrementAndGet()
+        setShellComposing(shell.display())
         feedExecutor.execute {
             applyEngineSwitches(daemon)
             daemon.setKeyboardType(false)
@@ -1634,29 +1612,13 @@ object WeTypeKernel : BaseHook() {
                 batch = feed(daemon, ch.toString())
             }
             mainHandler.post {
-                if (gen == shellGeneration.get()) {
-                    shellBatch = batch
-                    setShellComposing(shellDisplay())
+                if (gen == shell.generation.get()) {
+                    shell.batch = batch
+                    setShellComposing(shell.display())
                     pushShellSyllables(batch)
                     pushShellCandidates()
                 }
             }
-        }
-    }
-
-    private fun shellCommittedText(): String =
-        if (shellSegments.isEmpty()) "" else shellSegments.joinToString("") { it.word }
-
-    /** Composing strip: chosen segments + pending pinyin (Gboard's decoded text). */
-    private fun shellDisplay(): String {
-        val pending = WeTypeShellFormatter.pendingDisplay(shellBuffer.toString(), shellBatch?.pinyin, shellT9)
-        val committed = shellCommittedText()
-        return when {
-            committed.isEmpty() -> pending
-            pending.isEmpty() -> committed
-            // Gboard 原生已转换段与剩余拼音直接相连（如「测试yi xia」），
-            // 中间不插入空格，否则中文与拼音之间会多出一段空白。
-            else -> committed + pending
         }
     }
 
@@ -1675,43 +1637,35 @@ object WeTypeKernel : BaseHook() {
             .onFailure { Log.w("WeType shell syllable column failed", it) }
     }
 
-    private fun setShellFedLetters(newFed: String) {
-        val raw = WeTypeShellFormatter.replaceFedLetters(shellBuffer.toString(), newFed)
-        shellBuffer.setLength(0)
-        shellBuffer.append(raw)
-        shellFed.setLength(0)
-        shellFed.append(newFed)
-    }
-
     private fun hintSyllableIndex(index: Int) {
         val daemon = engine ?: return
-        val batch = shellBatch ?: return
+        val batch = shell.batch ?: return
         val syllables = batch.syllables
         if (index !in syllables.indices) return
-        if (shellBuffer.isEmpty()) return
+        if (shell.buffer.isEmpty()) return
         val syllable = syllables[index]
         Log.i("WeType shell syllable hint index=$index syllable=$syllable")
-        val letters = if (shellT9) shellBuffer.filter { it in '2'..'9' } else shellBuffer.filter { it in 'a'..'z' }.toString()
-        val gen = shellGeneration.incrementAndGet()
+        val letters = if (shell.t9) shell.buffer.filter { it in '2'..'9' } else shell.buffer.filter { it in 'a'..'z' }.toString()
+        val gen = shell.generation.incrementAndGet()
         feedExecutor.execute {
             val hinted = runCatching { daemon.hintSyllable(index) }.getOrNull() ?: return@execute
             mainHandler.post {
-                if (gen != shellGeneration.get()) return@post
+                if (gen != shell.generation.get()) return@post
                 val hintedInput = hinted.input.filter { it in 'a'..'z' }
-                if (!shellT9 && hintedInput.isNotEmpty()) {
+                if (!shell.t9 && hintedInput.isNotEmpty()) {
                     // Engine's PendingInput is authoritative after a syllable
                     // hint (e.g. ceshi -> cesui); mirror it in both buffers.
-                    setShellFedLetters(hintedInput)
+                    shell.replaceFed(hintedInput)
                 } else {
-                    shellFed.setLength(0)
-                    shellFed.append(letters)
+                    shell.fed.setLength(0)
+                    shell.fed.append(letters)
                 }
-                shellBatch = hinted
+                shell.batch = hinted
                 Log.i(
                     "WeType hint applied covers=${hinted.covers.take(6)} " +
-                        "words=${hinted.words.take(3)} pending=${shellBuffer.length}"
+                        "words=${hinted.words.take(3)} pending=${shell.buffer.length}"
                 )
-                setShellComposing(shellDisplay())
+                setShellComposing(shell.display())
                 pushShellSyllables(hinted)
                 pushShellCandidates()
             }
@@ -1721,12 +1675,12 @@ object WeTypeKernel : BaseHook() {
     /** Handles a left-column reading candidate: applies its syllable hint. */
     private fun handleReadingCandidate(candidate: Any): Boolean {
         val refs = refs ?: return false
-        if (shellBuffer.isEmpty()) return false
+        if (shell.buffer.isEmpty()) return false
         if (WeTypeCandidateRenderer.description(refs, candidate) != READING_MARKER) return false
         val syllable = runCatching {
             refs.fieldCandidateSecondary.get(candidate) as? CharSequence
         }.getOrNull()?.toString() ?: return false
-        val index = shellBatch?.syllables?.indexOf(syllable) ?: -1
+        val index = shell.batch?.syllables?.indexOf(syllable) ?: -1
         if (index < 0) return false
         Log.i("WeType shell syllable select \"$syllable\" index=$index")
         hintSyllableIndex(index)
@@ -1741,13 +1695,13 @@ object WeTypeKernel : BaseHook() {
             return
         }
         val daemon = weTypeEngine ?: return
-        val batchRef = shellBatch ?: engineBatch
+        val batchRef = shell.batch ?: engineBatch
         if (batchRef == null) {
             Log.w("WeType remove candidate without batch word=$word")
             return
         }
-        val shellMode = shellBatch != null
-        val gen = shellGeneration.get()
+        val shellMode = shell.batch != null
+        val gen = shell.generation.get()
         val reading = lastReading
         Log.i("WeType remove candidate \"$word\" index=$index")
         feedExecutor.execute {
@@ -1758,8 +1712,8 @@ object WeTypeKernel : BaseHook() {
             }
             mainHandler.post {
                 val batch = if (shellMode) {
-                    if (gen != shellGeneration.get()) return@post
-                    shellBatch ?: return@post
+                    if (gen != shell.generation.get()) return@post
+                    shell.batch ?: return@post
                 } else {
                     if (lastReading != reading) return@post
                     engineBatch?.takeIf { it === batchRef } ?: return@post
@@ -1771,7 +1725,7 @@ object WeTypeKernel : BaseHook() {
                 val covers = ArrayList(batch.covers).also { if (pos < it.size) it.removeAt(pos) }
                 val filtered = batch.copy(words = words, indices = indices, covers = covers)
                 if (shellMode) {
-                    shellBatch = filtered
+                    shell.batch = filtered
                     pushShellCandidates()
                 } else {
                     engineBatch = filtered
@@ -1785,7 +1739,7 @@ object WeTypeKernel : BaseHook() {
     /** Clears an uncommitted composition when Gboard's input session ends. */
     private fun onInputSessionEnded(reason: String) {
         val work = {
-            if (hasShellComposition()) {
+            if (shell.hasComposition()) {
                 Log.i("WeType leftover cleared on $reason")
                 clearShellComposition()
             } else {
@@ -1808,7 +1762,7 @@ object WeTypeKernel : BaseHook() {
      */
     private fun onInputSessionStarted(editorInfo: android.view.inputmethod.EditorInfo?) {
         val work = {
-            if (hasShellComposition()) {
+            if (shell.hasComposition()) {
                 Log.i("WeType leftover cleared on startInputView")
                 clearShellComposition()
             }
@@ -1861,12 +1815,12 @@ object WeTypeKernel : BaseHook() {
     }
 
     private fun resetShellEmpty() {
-        shellBuffer.setLength(0)
-        shellFed.setLength(0)
-        shellBatch = null
+        shell.buffer.setLength(0)
+        shell.fed.setLength(0)
+        shell.batch = null
         associationVisible = false
-        shellGeneration.incrementAndGet()
-        setShellComposing(shellDisplay())
+        shell.generation.incrementAndGet()
+        setShellComposing(shell.display())
         clearEditorComposing()
         pushShellSyllables(null)
         clearAssociations()
@@ -1897,10 +1851,10 @@ object WeTypeKernel : BaseHook() {
     }
 
     private fun feed(engine: PinyinEngine, text: String): EngineBatch? =
-        if (shellT9) engine.inputT9(text) else engine.input(text)
+        if (shell.t9) engine.inputT9(text) else engine.input(text)
 
     private fun pushShellCandidates() {
-        val batch = shellBatch ?: return
+        val batch = shell.batch ?: return
         val refs = refs ?: return
         val built = buildList(refs, batch) ?: run {
             selectIndices = emptyMap()
@@ -1928,11 +1882,11 @@ object WeTypeKernel : BaseHook() {
         // background. Debounce by a short pause and check the generation so
         // rapid typing never spends engine time on a stale input.
         if (built.size < MORE_MIN_LOADED) {
-            val gen = shellGeneration.get()
+            val gen = shell.generation.get()
             mainHandler.postDelayed({
-                if (gen == shellGeneration.get() &&
+                if (gen == shell.generation.get() &&
                     moreLoadingGen != gen &&
-                    (shellBatch?.words?.size ?: 0) < MORE_MIN_LOADED
+                    (shell.batch?.words?.size ?: 0) < MORE_MIN_LOADED
                 ) {
                     requestMoreShellCandidates(prefetch = true)
                 }
@@ -1970,7 +1924,7 @@ object WeTypeKernel : BaseHook() {
                             mainHandler.post {
                                 // WeChat `l1()` only pulls one normal batch when
                                 // the filtered list has fewer than 25 entries.
-                                val loaded = shellBatch?.words?.size ?: 0
+                                val loaded = shell.batch?.words?.size ?: 0
                                 if (loaded < MORE_MIN_LOADED) {
                                     requestMoreShellCandidates(minTotal = loaded + 1)
                                 }
@@ -2015,7 +1969,7 @@ object WeTypeKernel : BaseHook() {
                     if (page <= 0 || page == oldPage || page <= lastPagePrefetch) return@after
                     val pageSize = pageablePageSize()
                     mainHandler.post {
-                        val gen = shellGeneration.get()
+                        val gen = shell.generation.get()
                         if (moreLoadingGen != gen &&
                             pageableLoadedCount() < (page + 2) * pageSize
                         ) {
@@ -2075,9 +2029,9 @@ object WeTypeKernel : BaseHook() {
         minPageable: Int = 0,
         prefetch: Boolean = false,
     ) {
-        if (!hasShellComposition()) return
-        val base = shellBatch ?: return
-        val gen = shellGeneration.get()
+        if (!shell.hasComposition()) return
+        val base = shell.batch ?: return
+        val gen = shell.generation.get()
         if (moreEndedGen == gen) return
         if (minPageable > morePendingPageable) morePendingPageable = minPageable
         if (minTotal > morePendingTotal) morePendingTotal = minTotal
@@ -2104,7 +2058,7 @@ object WeTypeKernel : BaseHook() {
         val prefetchNow = morePendingPrefetch
         morePendingPrefetch = false
         feedExecutor.execute {
-            if (gen != shellGeneration.get() || !hasShellComposition()) {
+            if (gen != shell.generation.get() || !shell.hasComposition()) {
                 mainHandler.post { if (moreLoadingGen == gen) moreLoadingGen = -1 }
                 return@execute
             }
@@ -2112,11 +2066,11 @@ object WeTypeKernel : BaseHook() {
                 daemon.moreCandidates(0, prefetch = prefetchNow)
             }.getOrNull()
             mainHandler.post {
-                if (gen != shellGeneration.get() || !hasShellComposition()) {
+                if (gen != shell.generation.get() || !shell.hasComposition()) {
                     if (moreLoadingGen == gen) moreLoadingGen = -1
                     return@post
                 }
-                if (shellBatch !== base) {
+                if (shell.batch !== base) {
                     if (moreLoadingGen == gen) moreLoadingGen = -1
                     return@post
                 }
@@ -2159,7 +2113,7 @@ object WeTypeKernel : BaseHook() {
                         List(end - nextIndex) { 0 }
                     },
                 )
-                shellBatch = if (end == more.words.size) more else more.copy(
+                shell.batch = if (end == more.words.size) more else more.copy(
                     indices = more.indices.subList(0, end),
                     words = more.words.subList(0, end),
                     covers = if (more.covers.size >= end) more.covers.subList(0, end) else more.covers,
@@ -2175,16 +2129,16 @@ object WeTypeKernel : BaseHook() {
                         appendCandidatesToPageableHolder(built)
                         Log.i(
                             "WeType more candidates appended ${built.size} " +
-                                "total=${shellBatch?.words?.size ?: 0} input=${more.input}"
+                                "total=${shell.batch?.words?.size ?: 0} input=${more.input}"
                         )
                     } else {
                         selectIndices = oldIndices
                         selectCovers = oldCovers
                     }
                 }
-                pushShellSyllables(shellBatch)
+                pushShellSyllables(shell.batch)
                 if (moreLoadingGen == gen) moreLoadingGen = -1
-                val loadedNow = shellBatch?.words?.size ?: 0
+                val loadedNow = shell.batch?.words?.size ?: 0
                 val pendingTotal = morePendingTotal
                 val pendingPageable = morePendingPageable
                 if (loadedNow < MAX_LOADED_CANDIDATES &&
@@ -2232,7 +2186,7 @@ object WeTypeKernel : BaseHook() {
     ) {
         val connection = imeService?.currentInputConnection ?: return
         pendingCommitContext = null
-        val fedLen = shellFed.length
+        val fedLen = shell.fed.length
         val word: String
         val index: Int
         val cover: Int
@@ -2241,24 +2195,24 @@ object WeTypeKernel : BaseHook() {
             index = indexOverride ?: selectIndices[word] ?: 0
             cover = selectCovers[word] ?: fedLen
         } else {
-            val batch = shellBatch
+            val batch = shell.batch
             if (fedLen == 0 || batch == null) {
                 // Nothing pending, only converted segments: finish the composition.
-                val text = shellCommittedText()
+                val text = shell.committedText()
                 if (text.isEmpty()) return
-                shellGeneration.incrementAndGet()
+                shell.generation.incrementAndGet()
                 if (withComposition) {
                     connection.setComposingText(text, 1)
                     connection.finishComposingText()
                 } else {
                     connection.commitText(text, 1)
                 }
-                shellSegments.clear()
+                shell.segments.clear()
                 setShellComposing("")
                 pushShellSyllables(null)
-                shellBuffer.setLength(0)
-                shellFed.setLength(0)
-                shellBatch = null
+                shell.buffer.setLength(0)
+                shell.fed.setLength(0)
+                shell.batch = null
                 clearAssociations()
                 clearLocalState()
                 pendingCommitContext = captureInputContext(0)
@@ -2277,21 +2231,21 @@ object WeTypeKernel : BaseHook() {
             index = batch.indices.getOrNull(pick) ?: pick
             cover = batch.covers.getOrNull(pick) ?: fedLen
         }
-        shellGeneration.incrementAndGet()
+        shell.generation.incrementAndGet()
         if (cover in 1 until fedLen) {
             // Gboard's decoded-segment model: the chosen word stays inside the
             // composition (shown before the remaining pinyin) until the whole
             // input is resolved; nothing is committed to the editor yet.
-            shellSegments.add(
-                ShellSegment(word, WeTypeShellFormatter.coveredBuffer(shellBuffer.toString(), cover, shellT9), shellFed.substring(0, cover))
+            shell.segments.add(
+                ShellSegment(word, shell.covered(cover), shell.fed.substring(0, cover))
             )
-            val restFed = shellFed.substring(cover)
-            val rest = WeTypeShellFormatter.remainingBuffer(shellBuffer.toString(), cover, shellT9)
-            shellBuffer.setLength(0)
-            shellBuffer.append(rest)
-            shellFed.setLength(0)
-            shellFed.append(restFed)
-            shellBatch = null
+            val restFed = shell.fed.substring(cover)
+            val rest = shell.remaining(cover)
+            shell.buffer.setLength(0)
+            shell.buffer.append(rest)
+            shell.fed.setLength(0)
+            shell.fed.append(restFed)
+            shell.batch = null
             associationVisible = false
             selectIndices = emptyMap()
             selectCovers = emptyMap()
@@ -2301,22 +2255,22 @@ object WeTypeKernel : BaseHook() {
                 engineReading = restFed
                 engineBatch = null
             }
-            setShellComposing(shellDisplay())
+            setShellComposing(shell.display())
             pushShellSyllables(null)
         } else {
-            val text = shellCommittedText() + word
+            val text = shell.committedText() + word
             if (withComposition) {
                 connection.setComposingText(text, 1)
                 connection.finishComposingText()
             } else {
                 connection.commitText(text, 1)
             }
-            shellSegments.clear()
+            shell.segments.clear()
             setShellComposing("")
             pushShellSyllables(null)
-            shellBuffer.setLength(0)
-            shellFed.setLength(0)
-            shellBatch = null
+            shell.buffer.setLength(0)
+            shell.fed.setLength(0)
+            shell.batch = null
             clearAssociations()
             clearLocalState()
             pendingCommitContext = captureInputContext(0)
@@ -2326,11 +2280,11 @@ object WeTypeKernel : BaseHook() {
 
     /** Drops the whole pending composition (delete key swiped left in Gboard). */
     private fun clearShellComposition() {
-        shellGeneration.incrementAndGet()
-        shellBuffer.setLength(0)
-        shellFed.setLength(0)
-        shellSegments.clear()
-        shellBatch = null
+        shell.generation.incrementAndGet()
+        shell.buffer.setLength(0)
+        shell.fed.setLength(0)
+        shell.segments.clear()
+        shell.batch = null
         pendingCommit = null
         associationVisible = false
         setShellComposing("")
@@ -2344,21 +2298,21 @@ object WeTypeKernel : BaseHook() {
     /** Commits the typed letters as-is (Enter while a pinyin composition pends). */
     private fun commitShellRaw() {
         val connection = imeService?.currentInputConnection ?: return
-        val pendingRaw = if (shellT9) {
-            WeTypeShellFormatter.pendingDisplay(shellBuffer.toString(), shellBatch?.pinyin, shellT9).filter { it in 'a'..'z' || it in 'A'..'Z' }
+        val pendingRaw = if (shell.t9) {
+            shell.pendingDisplay().filter { it in 'a'..'z' || it in 'A'..'Z' }
         } else {
-            shellBuffer.filter { it in 'a'..'z' || it in 'A'..'Z' }
+            shell.buffer.filter { it in 'a'..'z' || it in 'A'..'Z' }
         }
-        val text = shellCommittedText() + pendingRaw
+        val text = shell.committedText() + pendingRaw
         if (text.isEmpty()) return
-        shellGeneration.incrementAndGet()
+        shell.generation.incrementAndGet()
         connection.commitText(text, 1)
-        shellSegments.clear()
+        shell.segments.clear()
         setShellComposing("")
         pushShellSyllables(null)
-        shellBuffer.setLength(0)
-        shellFed.setLength(0)
-        shellBatch = null
+        shell.buffer.setLength(0)
+        shell.fed.setLength(0)
+        shell.batch = null
         associationVisible = false
         clearAssociations()
         clearLocalState()
@@ -2368,9 +2322,6 @@ object WeTypeKernel : BaseHook() {
         }
         Log.i("WeType shell raw committed $text")
     }
-
-    private fun hasShellComposition(): Boolean =
-        shellBuffer.isNotEmpty() || shellPending > 0 || shellSegments.isNotEmpty()
 
     /** Synchronous local engine lookup; the engine lives in this process. */
     private fun fetch(reading: String): EngineBatch? {
@@ -2415,22 +2366,22 @@ object WeTypeKernel : BaseHook() {
      * from the harness queue via `EV`, replacing fixed-delay polling.
      */
     private fun onEngineCandidateEvent(input: String, known: Boolean) {
-        val shellInput = shellFed.toString()
+        val shellInput = shell.fed.toString()
         if (shellInput.isNotEmpty()) {
-            if (known && !shellT9 && input != shellInput) return
-            val gen = shellGeneration.get()
+            if (known && !shell.t9 && input != shellInput) return
+            val gen = shell.generation.get()
             val daemon = engine ?: return
             feedExecutor.execute {
-                if (gen != shellGeneration.get() || shellFed.toString() != shellInput) return@execute
+                if (gen != shell.generation.get() || shell.fed.toString() != shellInput) return@execute
                 val batch = runCatching {
-                    if (known) daemon.candidatesForInput(shellInput, shellT9)
+                    if (known) daemon.candidatesForInput(shellInput, shell.t9)
                     else daemon.latestQueuedEvent(shellInput)
                 }.getOrNull() ?: return@execute
                 mainHandler.post {
-                    if (gen != shellGeneration.get() || shellFed.toString() != shellInput) return@post
-                    if (batch.words == shellBatch?.words && batch.syllables == shellBatch?.syllables) return@post
-                    shellBatch = batch
-                    setShellComposing(shellDisplay())
+                    if (gen != shell.generation.get() || shell.fed.toString() != shellInput) return@post
+                    if (batch.words == shell.batch?.words && batch.syllables == shell.batch?.syllables) return@post
+                    shell.batch = batch
+                    setShellComposing(shell.display())
                     pushShellSyllables(batch)
                     pushShellCandidates()
                 }
@@ -2523,7 +2474,7 @@ object WeTypeKernel : BaseHook() {
 
     /** Late cloud result: refresh input candidates or association strip. */
     private fun onEngineCloudEvent() {
-        if (hasShellComposition()) {
+        if (shell.hasComposition()) {
             requestCloudInput()
         } else if (associationVisible) {
             requestCloudAssociation()
@@ -2532,25 +2483,25 @@ object WeTypeKernel : BaseHook() {
 
     /** Pulls a late cloud input result and refreshes the current candidates. */
     private fun requestCloudInput() {
-        if (!hasShellComposition()) return
+        if (!shell.hasComposition()) return
         val daemon = engine ?: return
-        val input = shellFed.toString()
+        val input = shell.fed.toString()
         if (input.isEmpty()) return
-        val expected = shellBatch?.input?.takeIf { it.isNotBlank() } ?: input
-        val gen = shellGeneration.get()
+        val expected = shell.batch?.input?.takeIf { it.isNotBlank() } ?: input
+        val gen = shell.generation.get()
         feedExecutor.execute {
-            if (gen != shellGeneration.get() || shellFed.toString() != input) return@execute
+            if (gen != shell.generation.get() || shell.fed.toString() != input) return@execute
             val batch = runCatching { daemon.cloudInput(expected) }.getOrNull() ?: return@execute
             mainHandler.post {
-                if (gen != shellGeneration.get() || shellFed.toString() != input) return@post
-                if (!hasShellComposition()) return@post
-                if (batch.words == shellBatch?.words && batch.covers == shellBatch?.covers) return@post
+                if (gen != shell.generation.get() || shell.fed.toString() != input) return@post
+                if (!shell.hasComposition()) return@post
+                if (batch.words == shell.batch?.words && batch.covers == shell.batch?.covers) return@post
                 Log.i(
                     "WeType cloud input -> ${batch.words.take(4)} " +
                         "covers=${batch.covers.take(4)}"
                 )
-                shellBatch = batch
-                setShellComposing(shellDisplay())
+                shell.batch = batch
+                setShellComposing(shell.display())
                 pushShellSyllables(batch)
                 pushShellCandidates()
             }
@@ -2559,16 +2510,16 @@ object WeTypeKernel : BaseHook() {
 
     private fun requestCloudAssociation() {
         if (!associationVisible || !XSharedPreferences.getBoolean(ASSOCIATION_SWITCH, true)) return
-        if (shellBuffer.isNotEmpty() || shellFed.isNotEmpty()) return
+        if (shell.buffer.isNotEmpty() || shell.fed.isNotEmpty()) return
         val daemon = engine ?: return
         val epoch = associationEpoch
-        val gen = shellGeneration.get()
+        val gen = shell.generation.get()
         feedExecutor.execute {
-            if (!associationVisible || epoch != associationEpoch || gen != shellGeneration.get()) return@execute
+            if (!associationVisible || epoch != associationEpoch || gen != shell.generation.get()) return@execute
             val batch = runCatching { daemon.cloudAssociation() }.getOrNull() ?: return@execute
             mainHandler.post {
-                if (!associationVisible || epoch != associationEpoch || gen != shellGeneration.get()) return@post
-                if (shellBuffer.isNotEmpty() || shellFed.isNotEmpty()) return@post
+                if (!associationVisible || epoch != associationEpoch || gen != shell.generation.get()) return@post
+                if (shell.buffer.isNotEmpty() || shell.fed.isNotEmpty()) return@post
                 Log.i("WeType cloud association -> ${batch.words}")
                 showAssociation(batch)
             }

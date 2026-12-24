@@ -18,14 +18,15 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 ├── LSPosed 注入 WeTypeKernel
 │   ├── WeTypeCandidateRenderer（候选对象构建/反射）
 │   ├── WeTypeInputAdapter（按键解析/会话 profile/输入上下文）
-│   ├── WeTypeShellFormatter（组合显示/分隔符/T9/缓冲切片）
+│   ├── WeTypeShellFormatter / WeTypeShellState（组合显示与缓冲状态）
 │   ├── WeTypeCloudRuntime（推送/设备组/广播/运行诊断）
 │   └── GboardCompatibility（版本检查，失败禁用内核并提示）
 ├── DexKitCache：解析 Gboard 内部类与字段
 ├── RuntimeDiagnostics：统一写入 guest runtime-status.json
 ├── EngineDaemon + NativeEngine (JNI)
 │   ├── libgwt_engine.so：fake-JNI harness (jinterop.c / jni_bridge.c)
-│   ├── candidate_queue.h / candidate_cache.h / line_protocol.h / fake_jni_types.h / fuzzy_pinyin.h / cos_download.h
+│   ├── fake_jni_types.h / fake_jni_table.h / candidate_queue.h / candidate_cache.h
+│   ├── line_protocol.h / daemon_protocol.h / fuzzy_pinyin.h / cos_download.h
 │   ├── libandroi_.so：假 libandroid
 │   └── 从官方 APK 提取的 libwxhld.so / libime_net.so / 词库
 ├── WeTypePush：wetap 长连接（异步初始化 + 重试）
