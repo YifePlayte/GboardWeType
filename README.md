@@ -21,7 +21,9 @@ app/src/main/java/com/yifeplayte/gboardwetype/
 app/src/main/java/com/tencent/wetap/business/
                      最小 wetap JNI ABI 声明（用于加载官方 wetap 原生库）
 app/src/main/cpp/
-├── jinterop.c       fake-JNI WeType harness
+├── jinterop.c       fake-JNI WeType harness 主体
+├── jinterop_internal.h  原生编译单元共享状态声明
+├── fake_jni_table.c / daemon_protocol.c  假 JNI 表与命令协议编译单元
 ├── jni_bridge.c     Java NativeEngine ↔ harness JNI 桥
 ├── libandroid_shim.c  假 libandroid（AAssetManager/ALooper）
 └── CMakeLists.txt   构建 libgwt_engine.so 与 libandroi_.so

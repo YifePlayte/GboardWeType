@@ -26,12 +26,14 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 ├── RuntimeDiagnostics：统一写入 guest runtime-status.json
 ├── EngineDaemon + NativeEngine (JNI)
 │   ├── libgwt_engine.so：fake-JNI harness (jinterop.c / jni_bridge.c)
-│   ├── fake_jni_types.h / fake_jni_table.h / candidate_queue.h / candidate_cache.h
-│   ├── line_protocol.h / daemon_protocol.h / fuzzy_pinyin.h / cos_download.h
+│   ├── jinterop_internal.h / fake_jni_types.h / fake_jni_table.c
+│   ├── candidate_queue.h / candidate_cache.h / line_protocol.h / daemon_protocol.c
+│   ├── fuzzy_pinyin.h / cos_download.h
 │   ├── libandroi_.so：假 libandroid
 │   └── 从官方 APK 提取的 libwxhld.so / libime_net.so / 词库
 ├── WeTypePush：wetap 长连接（异步初始化 + 重试）
-├── ClipboardSync：剪贴板同步编排
+├── ClipboardSync：剪贴板监听、同步状态与远端应用
+│   ├── ClipboardTransfer：发送/拉取、COS 上传、加密 payload 与重试编排
 │   ├── ClipboardPolicy / MediaTaskGate：状态与代际取消
 │   ├── ClipboardMedia：COS 传输、AES/CTR、域名/重定向校验
 │   └── ClipboardImageStore：MediaStore 保存/清理
@@ -98,7 +100,7 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
   `gradle/verification-metadata.xml`。
 - 验证命令：`./gradlew :app:testDebugUnitTest :app:testNative :app:lintDebug :app:assembleRelease`。
 - JVM 单测覆盖协议 fixtures、状态机、COS/加解密、用户词库快照、模糊音与兼容版本；
-  `:app:testNative` 覆盖行协议/候选缓存/队列压力。
+  `:app:testNative` 分别编译 `fake_jni_table.c`/`daemon_protocol.c` 与测试入口，覆盖行协议/候选缓存/队列压力/命令协议。
 - 真机回归：`scripts/regression_test_device.sh` 自动执行安装、UI smoke、导入官方 APK、
   启动校验、清除与恢复；MediaStore/剪贴板图片沿用临时 helper 手工回归。设备B
   仅安装更新/只读。

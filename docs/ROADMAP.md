@@ -34,7 +34,7 @@
 - [x] **拆 `WeTypeKernel`**：已拆出 `WeTypeCloudRuntime`（云生命周期/广播桥/推送/设备组/运行诊断）、`WeTypeCandidateRenderer`（候选对象构建/反射检查）、`WeTypeInputAdapter`（按键解析/会话 profile/输入上下文）、`WeTypeShellFormatter`（显示/分隔符/T9/切片纯函数）与 `WeTypeShellState`（组合缓冲状态）；`WeTypeKernel` 保留 Gboard hook 绑定与组合流程编排。
 - [x] **拆 `ClipboardSync`**：状态决策在 `ClipboardPolicy`/`MediaTaskGate`，媒体传输/加解密在 `ClipboardMedia`，MediaStore 存储在 `ClipboardImageStore`；`ClipboardSync` 只保留同步编排与剪贴板应用。
 - [x] **拆 `WeChatPairing`**：codec/transport/identity/API 已拆分：`WeChatCodec`（编解码/签名）、`WeChatTransport`（HTTP）、`WeChatIdentity` + `WeChatIdentityManager`（身份模型/注册/配对/迁移）、`WeChatPairing`（4814 API facade），协议常量统一在 `WeTypeProtocol`。
-- [x] **拆 `jinterop.c`**：已拆出 `fake_jni_types.h`/`fake_jni_table.h`（JNI 类型与函数表）、`candidate_queue.h`/`candidate_cache.h`（队列/候选缓存）、`line_protocol.h`、`daemon_protocol.h`（命令循环）、`fuzzy_pinyin.h`；网络/COS 桥在 `jni_bridge.c`/`cos_download.h`。
+- [x] **拆 `jinterop.c`**：已拆出 `fake_jni_types.h`（JNI 类型）、`fake_jni_table.c`（JNI 函数表）、`candidate_queue.h`/`candidate_cache.h`（队列/候选缓存）、`line_protocol.h`、`daemon_protocol.c`（命令循环）、`fuzzy_pinyin.h`；跨单元共享声明在 `jinterop_internal.h`，网络/COS 桥在 `jni_bridge.c`/`cos_download.h`。
 - [x] **Gboard 兼容层**：新增 `GboardCompatibility` 版本检测/兼容矩阵（已验证 18.8.4），不兼容版本写入 `runtime-status.json` 并在首页/同步状态页显示原因、直接禁用内核；新增 `docs/GBOARD_COMPATIBILITY.md` 升级检查清单与单测。
 
 ## Phase 4：构建、发布与文档
@@ -61,18 +61,21 @@
 - [x] **核心设备回归脚本**：新增 `scripts/regression_test_device.sh`（`DEVICE_SERIAL`/`CONFIRM_TEST_DEVICE=1`，不触碰 设备B）：安装 APK、UI smoke、定位并操作导入官方 APK、重启 Gboard 校验 `WeType engine ready`/`WeType kernel ready`/`runtime-status.json`、T9 `nihao` 输入选首候选并校验 WeType 提交日志与输入框文本、清除导入并检查 guest/prefs 无残留、恢复原输入法。设备A 实跑 `ALL REGRESSION CHECKS PASSED`；MediaStore/剪贴板图片仍沿用 Phase 0 的临时 helper 手工回归，不把 helper APK 放入仓库。
   - 验收：一条命令可在 设备A 重复执行并输出 PASS/FAIL 与清理结果。
 - [x] **Native 协议单测**：`jinterop_test.c` 增加命令协议测试（`cmd_read`/`cmd_next_is_batch` 非阻塞读取、半行/长行截断、`hexv`/`hex_to_alloc`/`t9_group` 边界），`:app:testNative` 覆盖基础分支与异常输入。
-- [ ] **模块 UI 配对端到端**：用临时双身份在 设备A 验证模块设置页首次无身份配对流程，结束后恢复/清理临时身份与设备组。
+- [x] **模块 UI 配对端到端**：已用临时双身份在 设备A 验证模块设置页首次无身份配对流程（`oauth_pubkey_v2 → gen_uin_v2 → 匹配码 → bind → 确认 → 设备组`），临时身份/文件已清理恢复。
   - 验收：不依赖宿主机 Python 脚本即可完成首次关联。
+- [x] **核心输入级设备回归**：`scripts/regression_test_device.sh` 在导入/启动/清除之外增加 T9 `nihao` 点击、首候选选择并校验 WeType 提交日志与输入框文本；设备A 实跑 `ALL REGRESSION CHECKS PASSED`。
 
 ### 5C 残余文件拆分
 
 - [ ] **拆 `WeTypeKernel` 组合流程**：已新增 `WeTypeEngineConfig`（开关/宿主状态映射到引擎）与真机回归脚本；append/backspace/commit/fetch/候选分页等组合编排仍与 Gboard hook 绑定，拆 `WeTypeCompositionController` 需先有稳定输入级自动化回归，当前风险仍高。
   - 验收：Gboard hook 注册、组合状态更新、候选发布边界清晰，真机输入回归通过。
-- [ ] **拆 `jinterop.c` 为真实编译单元**：把 `fake_jni_table.h`/`daemon_protocol.h` 的静态包含块整理为独立 `.c` + 内部头文件（共享状态用明确结构/接口），目标 `jinterop.c` < 1500 行。
-  - 验收：CMake 多文件编译通过，native 测试与真机引擎启动正常。
+- [x] **将 jinterop 静态包含块转为真实编译单元**：新增 `jinterop_internal.h` 集中声明跨单元共享状态/函数；原 `fake_jni_table.h`/`daemon_protocol.h` 转为 `fake_jni_table.c`/`daemon_protocol.c`，`cos_download.h` 的跨单元入口同步去掉 `static`，CMake 与 `scripts/test_native.sh` 按独立编译单元构建并删除旧头文件。`:app:testNative`、`:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleRelease` 通过；设备A 真机回归通过（导入/引擎启动/T9 输入/清除）。
+  - 验收：CMake 多文件编译通过，native 测试与真机引擎启动正常（已完成）。
+
+- [ ] **继续拆 `jinterop.c` 候选/会话主体**：静态包含块已转为真实 `.c`，但 `jinterop.c` 仍约 2733 行（词库加载、对象回收、会话配置、候选缓存/过滤/云端合并、main 仍在）；目标 `< 1500` 未达成。继续拆需要把候选共享状态收敛为明确结构并由多处传入，风险高于当前收益，暂保留待后续引擎升级/测试需求触发。
 - [x] **拆 `WeChatPairing` 业务 API**：4814 业务 API 按组/剪贴板/个人词库拆到 `WeChatGroupApi`/`WeChatClipboardApi`/`WeChatDictionaryApi`；`WeChatPairing` 缩到 343 行，只保留协议模型、身份解析、API 传输与 facade。
   - 验收：协议 fixture 与状态机单测全部保持通过。
-- [ ] **继续收敛 `ClipboardSync`**：当前 981 行，核心状态/媒体/存储已拆出；剩余发送/接收编排与剪贴板应用仍集中，继续拆需先补设备输入回归，暂按“避免过度碎片化”保留。
+- [x] **收敛 `ClipboardSync` 发送/接收编排**：新增 `ClipboardTransfer` 承担发送/拉取传输编排（文本/图片 COS 上传、加密与图片 payload 编解码、大小校验、2 次重试与取消检查）；`ClipboardSync` 从 981 行降到 877 行，保留生命周期、同步状态/版本、抑制窗口与剪贴板应用。现有 Policy/Media 单测与 设备A 回归保持通过；剩余应用/状态逻辑不再强行拆成回调接口，避免过度碎片化。
 
 ### 5D 质量门禁与仓库收尾
 
@@ -92,7 +95,7 @@
 ## 剩余项评估（当前停止继续优化的边界）
 
 - **5B 输入级设备回归 / UI 配对端到端**：已新增 `regression_test_device.sh` 覆盖安装/UI/导入/引擎启动/清除/恢复；MediaStore 与剪贴板图片仍依赖临时 helper APK，输入级键盘操作/配对 UI 自动化依赖屏幕与界面文案，维护成本高，待 CI/设备农场或真实需求出现时再扩展。
-- **5C 更深拆分**：`WeTypeKernel` 已拆出输入适配、候选渲染、ShellState/Formatter、CloudRuntime、EngineConfig，但组合流程仍与 Gboard hook 强耦合，输入级回归护栏尚未自动化，继续拆风险高；`jinterop.c` 的 JNI 表/命令协议已按职责拆到独立头文件，转为独立编译单元需暴露大量共享状态，收益低于复杂度；`ClipboardSync` 已拆出 Policy/Media/ImageStore，进一步拆发送/接收编排易过度碎片化。
+- **5C 更深拆分**：`WeTypeKernel` 已拆出输入适配、候选渲染、ShellState/Formatter、CloudRuntime、EngineConfig，但组合流程仍与 Gboard hook 强耦合，继续拆风险高；`jinterop.c` 的 JNI 表/命令协议已转为真实编译单元与内部头文件，但候选/会话主体仍约 2733 行，继续拆需收敛大量共享状态，收益低于复杂度；`ClipboardSync` 已拆出 Policy/Media/ImageStore/Transfer，剩余生命周期/状态/应用保持在同一对象，避免回调接口碎片化。
 - **5D detekt/ktlint**：会新增插件依赖、校验元数据和大基线；当前 `:app:check` 已包含 JVM 单测、native 测试与 Android lint，暂不叠加额外风格门禁。
 - **5E 分支/CI/正式签名/bundle**：需要用户确认或提供 secrets/keystore，无法由助手单方面决定。
 
