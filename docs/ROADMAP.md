@@ -84,9 +84,16 @@
 
 ### 5E 需要确认的发布/分支事项
 
-- [ ] **分支策略**：`master` 落后 `clean` 10 个提交（`27a4ce8` vs `dd8a392`），确认是把 `master` 快进到 `clean`、删除 `master`，还是保持现状。
+- [ ] **分支策略**：`master` 落后 `clean` 18 个提交（`27a4ce8` vs `803b799`），确认是把 `master` 快进到 `clean`、删除 `master`，还是保持现状。
 - [ ] **CI 启用**：`.github/workflows/ci.yml.disabled` 改名启用并配置四个签名 secrets（`SIGNING_KEYSTORE_BASE64`/`SIGNING_STORE_PASSWORD`/`SIGNING_KEY_ALIAS`/`SIGNING_KEY_PASSWORD`）。
 - [ ] **正式签名 release 验证**：提供 keystore 环境变量后构建并 `apksigner verify --print-certs`；验证完成后删除外部 bundle `仓库外备份 bundle`。
+
+## 剩余项评估（当前停止继续优化的边界）
+
+- **5B 设备脚本 / UI 配对端到端**：设备 UI 自动化依赖分辨率和界面文案，维护成本高；已有 设备A 手工/脚本化回归与宿主机完整配对验证，暂不引入脆弱 UI 自动化，待 CI/设备农场可用时再做。
+- **5C 更深拆分**：`WeTypeKernel` 组合流程与 Gboard hook 强耦合，继续拆需要完整真机输入回归兜底；`jinterop.c` 的 JNI 表/命令协议已按职责拆到独立头文件，转为独立编译单元需暴露大量共享状态，风险大于收益；`ClipboardSync`/`WeChatPairing` 已按职责拆出核心模块，继续切分易过度碎片化。
+- **5D detekt/ktlint**：会新增插件依赖、校验元数据和大基线；当前 `:app:check` 已包含 JVM 单测、native 测试与 Android lint，暂不叠加额外风格门禁。
+- **5E 分支/CI/正式签名/bundle**：需要用户确认或提供 secrets/keystore，无法由助手单方面决定。
 
 ## 建议执行顺序
 
