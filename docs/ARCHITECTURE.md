@@ -55,11 +55,12 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
   - `WeTypeKeyRouter`：`SoftKey + WeTypeKeyActions + hasComposition → WeTypeKeyCommand`，Gboard 键码/动作分类不再散落在执行体中。
   - `WeTypeCandidatePaging`：候选预取、翻页、结束与加载上限状态机。
   - `WeTypeInputAdapter` / `WeTypeCandidateRenderer` / `WeTypeEngineConfig`：输入/候选适配与引擎配置映射。
+  - `WeTypeEditorHost`：窄编辑器端口，承接 `InputConnection` 提交/组合文本/清空/上下文抓取/双击空格句号。
+  - `WeTypeCandidateHost`：窄候选输出端口，承接 Gboard OutputProcessor consumer、候选/联想发布、分页 holder 反射。
 - **仍在 Kernel 的组合执行与宿主绑定**：
-  - `setup` hook 注册、`GboardRefs`/DexKit 反射、`InputMethodService` 生命周期。
+  - `setup` hook 注册、`GboardRefs`/DexKit 反射、`InputMethodService` 生命周期与 Gboard hook 回调。
   - feed/main 线程串行、`postAfterFeeds` pending commit 管线、引擎调用与结果发布。
-  - `InputConnection` 组合文本、候选 consumer/holder、联想条 UI 应用。
-- **下一步解耦前提**：先在 设备A 扩充 26 键/标点/删除/联想条设备回归（当前脚本覆盖导入/启动/T9 `nihao`/清除），再引入窄宿主端口承接 InputConnection/候选 consumer/holder；在此之前不引入回调接口，避免过度抽象。
+- **下一步解耦前提**：设备A 回归已扩充到 26 键、组合回删、空格提交、联想条显示/隐藏、删除与标点；下一步可将 feed/main 线程与 pending commit 管线迁入组合控制器，并继续复用这两个宿主端口，避免引入回调接口。
 
 ## 身份与协议
 
@@ -118,8 +119,9 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
 - JVM 单测覆盖协议 fixtures、状态机、COS/加解密、用户词库快照、模糊音、兼容版本与组合回删/候选分页状态机；
   `:app:testNative` 分别编译 `fake_jni_table.c`/`daemon_protocol.c`/`daemon_candidates.c` 与测试入口，覆盖行协议/候选缓存/队列压力/命令协议。
 - 真机回归：`scripts/regression_test_device.sh` 自动执行安装、UI smoke、导入官方 APK、
-  启动校验、清除与恢复；MediaStore/剪贴板图片沿用临时 helper 手工回归。设备B
-  仅安装更新/只读。
+  启动校验、T9/26 键输入、组合回删、空格提交、联想条显示/隐藏、删除、标点、清除与恢复；
+  同时恢复 Gboard subtype 历史与默认输入法；MediaStore/剪贴板图片沿用临时 helper
+  手工回归。设备B 仅安装更新/只读。
 - Gboard 兼容矩阵见 `docs/GBOARD_COMPATIBILITY.md`，引擎升级见
   `docs/ENGINE_UPGRADE.md`。
 
