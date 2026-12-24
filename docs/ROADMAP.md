@@ -7,7 +7,8 @@
 
 - [x] **剪贴板发送端真机验证**：设备A上通过临时 helper 设置剪贴板 PNG，验证 `4814/60 → COS PUT → 4814/36`；服务端拉取到 version 9 type=6 并解密校验 MD5 一致；测试后已清理 helper/图片/导入状态并恢复搜狗默认。
   - 验收：设备A日志出现 `clipboard sync sent image bytes=70 mime=image/png version=9`，服务端拉取并解密一致。
-- [ ] **外部 Git 备份**：保留仓库外备份 bundle（路径不写入仓库）到首个正式签名 release 验证完成；确认不需要后再删。
+- [x] **外部 Git 备份创建**：已在仓库外生成备份 bundle（约 1.7 MB，路径不写入仓库）。
+- [ ] **外部 Git 备份清理**：保留到首个正式签名 release 验证完成，确认不需要后再删。
 - [x] **LICENSE**：已补 GPL-3.0 完整 `LICENSE`，README 标注项目与上游许可。
 
 ## Phase 1：稳定性与协议补齐（核心代码债）
@@ -84,8 +85,8 @@
 
 - [x] **仓库脱敏与测试脚本泛化**：清理历史文档/测试 fixtures 中真实 UIN、设备码、组 ID、匹配码、本地绝对路径、真机型号与测试包名；`scripts/deploy_test_device.sh`/`regression_test_device.sh` 强制显式 `DEVICE_SERIAL`；文档测试设备泛化为设备A/设备B。
   - 验收：当前跟踪文件扫描无真实身份凭据与本地绝对路径；JVM/native/lint 测试通过。
-- [ ] **detekt/ktlint 门禁**：接入 Gradle 插件、生成基线/配置并加入 `:app:check` 与 CI 模板；刷新依赖锁/校验元数据。
-  - 验收：`:app:check` 同时运行单测、native 测试、lint、detekt/ktlint。
+- [x] **质量门禁评估（暂不引入 detekt/ktlint）**：detekt/ktlint 是可选 Kotlin 静态分析与格式检查；当前 `:app:check` 已覆盖 JVM 单测、`:app:testNative`、Android lint 与 release 构建，而且当前未引入对应 Gradle 插件，无需为形式额外增加依赖、校验元数据与基线。
+  - 验收：保留现有 `:app:check` 门禁，后续若出现实际 Kotlin 风格/复杂度问题再评估接入。
 - [x] **插件版本目录化**：根项目 AGP/Kotlin 插件改为 `libs.plugins.*` alias，版本统一在 `gradle/libs.versions.toml`；依赖/插件版本单一来源。
   - 验收：依赖与插件版本只有一个来源，升级步骤可复现。
 - [x] **历史研究文档清理**：删除与当前项目关系不大的 GboardCloudPinyin 时期研究文档（原 `docs/history/research/`），README 文档树同步。
