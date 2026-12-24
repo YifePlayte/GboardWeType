@@ -62,7 +62,7 @@ object WeTypeKernel : BaseHook() {
     private val hookFailures = LinkedHashSet<String>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val editorHost = WeTypeEditorHost { imeService }
-    private val candidateHost = WeTypeCandidateHost()
+    private val candidateHost = WeTypeCandidateHost { refs }
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "GboardWeTypeCloud").apply { isDaemon = true }
     }
@@ -208,7 +208,6 @@ object WeTypeKernel : BaseHook() {
             backgroundExecutor = executor,
             editorHost = editorHost,
             candidateHost = candidateHost,
-            refsProvider = { this.refs },
             imeServiceProvider = { imeService },
             engineProvider = { engine },
             weTypeEngineProvider = { weTypeEngine },
@@ -738,7 +737,10 @@ object WeTypeKernel : BaseHook() {
                 if (marker != KERNEL_MARKER && marker != SEQ_MARKER) return@before
                 val word = WeTypeCandidateRenderer.text(refs, candidate) ?: return@before
                 val current = controller ?: return@before
-                val plan = current.planCandidateSelection(marker, word)
+                val plan = current.planCandidateSelection(
+                    word = word,
+                    isAssociation = marker == SEQ_MARKER,
+                )
                 if (isChineseInput() && plan.inComposition) {
                     current.commitSelectedInComposition(word, plan.index)
                     param.result = true

@@ -12,7 +12,9 @@ import java.lang.reflect.Method
  * candidate holder reflection. Owns the bound Gboard output/holder objects so
  * [WeTypeKernel] only deals with candidate lists and association state.
  */
-internal class WeTypeCandidateHost {
+internal class WeTypeCandidateHost(
+    private val refsProvider: () -> GboardRefs?,
+) {
     @Volatile
     private var pageableHolder: Any? = null
 
@@ -71,15 +73,15 @@ internal class WeTypeCandidateHost {
             .onFailure { Log.w("WeType shell composing failed", it) }
     }
 
-    fun showSyllables(refs: GboardRefs?, batch: EngineBatch?) {
+    fun showSyllables(batch: EngineBatch?) {
         val method = readingMethod ?: return
         val output = lastOutput ?: return
         val consumer = runCatching { consumerField?.get(output) }.getOrNull() ?: return
-        val currentRefs = refs ?: return
+        val refs = refsProvider() ?: return
         val list = batch?.syllables?.mapNotNull { syllable ->
             runCatching {
                 WeTypeCandidateRenderer.createCandidate(
-                    currentRefs,
+                    refs,
                     syllable,
                     WeTypeCandidateRenderer.READING_MARKER,
                     withSecondary = true,
@@ -88,6 +90,50 @@ internal class WeTypeCandidateHost {
         } ?: emptyList()
         runCatching { method.invoke(consumer, list) }
             .onFailure { Log.w("WeType shell syllable column failed", it) }
+    }
+
+    fun keyActions(): WeTypeKeyActions? {
+        val actions = refsProvider()?.actions ?: return null
+        return WeTypeKeyActions(
+            readingTextSelect = actions["READING_TEXT_SELECT"],
+            plainText = actions["PLAIN_TEXT"],
+            alphabet = actions["ALPHABET"],
+        )
+    }
+
+    fun convertPunctuation(text: String): String =
+        refsProvider()?.punctuation?.convert(text) ?: text
+
+    fun readingSyllable(candidate: Any): String? {
+        val refs = refsProvider() ?: return null
+        if (WeTypeCandidateRenderer.description(refs, candidate) !=
+            WeTypeCandidateRenderer.READING_MARKER
+        ) return null
+        return runCatching {
+            refs.fieldCandidateSecondary.get(candidate) as? CharSequence
+        }.getOrNull()?.toString()
+    }
+
+    fun buildList(batch: EngineBatch): WeTypeCandidateRenderer.CandidateList? {
+        val refs = refsProvider() ?: return null
+        return WeTypeCandidateRenderer.buildList(refs, batch)
+    }
+
+    fun buildAssociationCandidates(batch: EngineBatch): Pair<List<Any>, Map<String, Int>>? {
+        val refs = refsProvider() ?: return null
+        val built = ArrayList<Any>()
+        val seen = HashSet<String>()
+        val indexMap = LinkedHashMap<String, Int>()
+        for (i in batch.words.indices) {
+            val word = batch.words[i].trim()
+            if (word.isEmpty() || !seen.add(word)) continue
+            val candidate = runCatching {
+                WeTypeCandidateRenderer.createCandidate(refs, word, WeTypeCandidateRenderer.SEQ_MARKER)
+            }.getOrNull() ?: continue
+            indexMap[word] = batch.indices[i]
+            built.add(candidate)
+        }
+        return if (built.isEmpty()) null else built to indexMap
     }
 
     fun canPublish(): Boolean {

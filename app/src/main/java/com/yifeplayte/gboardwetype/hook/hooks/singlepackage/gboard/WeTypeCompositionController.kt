@@ -9,7 +9,6 @@ import com.yifeplayte.gboardwetype.engine.EngineDaemon
 import com.yifeplayte.gboardwetype.engine.EngineInputContext
 import com.yifeplayte.gboardwetype.engine.EngineSessionProfile
 import com.yifeplayte.gboardwetype.engine.PinyinEngine
-import com.yifeplayte.gboardwetype.hook.utils.GboardRefs
 import com.yifeplayte.gboardwetype.hook.utils.Log
 import com.yifeplayte.gboardwetype.hook.utils.XSharedPreferences
 import java.util.concurrent.Executor
@@ -26,15 +25,11 @@ internal class WeTypeCompositionController(
     private val backgroundExecutor: Executor,
     private val editorHost: WeTypeEditorHost,
     private val candidateHost: WeTypeCandidateHost,
-    private val refsProvider: () -> GboardRefs?,
     private val imeServiceProvider: () -> InputMethodService?,
     private val engineProvider: () -> PinyinEngine?,
     private val weTypeEngineProvider: () -> EngineDaemon?,
 ) {
     companion object {
-        private const val KERNEL_MARKER = WeTypeCandidateRenderer.KERNEL_MARKER
-        private const val SEQ_MARKER = WeTypeCandidateRenderer.SEQ_MARKER
-        private const val READING_MARKER = WeTypeCandidateRenderer.READING_MARKER
         private const val DOUBLE_SPACE_PERIOD_SWITCH = "enable_double_tap_space"
         private const val DOUBLE_SPACE_PERIOD_MILLIS = 400L
         private const val ASSOCIATION_SWITCH = WeTypeEngineConfig.ASSOCIATION_SWITCH
@@ -168,8 +163,7 @@ internal class WeTypeCompositionController(
             ?: return null
         val batch = fetch(reading) ?: return null
         if (batch.isEmpty) return null
-        val refs = refsProvider() ?: return null
-        val built = buildList(refs, batch) ?: return null
+        val built = buildList(batch) ?: return null
         return arrayOf(built, built.first(), built.size > 6)
     }
 
@@ -196,9 +190,9 @@ internal class WeTypeCompositionController(
         return first
     }
 
-    fun planCandidateSelection(marker: String, word: String): CandidateSelection {
+    fun planCandidateSelection(word: String, isAssociation: Boolean): CandidateSelection {
         val reading = lastReading.orEmpty()
-        val index = if (marker == SEQ_MARKER) {
+        val index = if (isAssociation) {
             associationIndices[word]
         } else {
             selectIndices[word]
@@ -206,7 +200,7 @@ internal class WeTypeCompositionController(
         return CandidateSelection(
             reading = reading,
             index = index,
-            inComposition = shell.buffer.isNotEmpty() || marker == SEQ_MARKER,
+            inComposition = shell.buffer.isNotEmpty() || isAssociation,
         )
     }
 
@@ -235,7 +229,7 @@ internal class WeTypeCompositionController(
         index: Int?,
         afterCommitContext: EngineInputContext?,
     ) {
-        if ((marker == KERNEL_MARKER || marker == SEQ_MARKER) && index != null) {
+        if (index != null) {
             backgroundExecutor.execute {
                 // The composition is being cleared right after the commit;
                 // only a *new* reading means the suggestion is already stale.
@@ -329,7 +323,7 @@ internal class WeTypeCompositionController(
     }
 
     fun dispatchShellKey(softKey: SoftKey): Boolean {
-        val refs = refsProvider() ?: return false
+        val actions = candidateHost.keyActions() ?: return false
         if (softKey.physical && !hardwareKeyboardMode) {
             hardwareKeyboardMode = true
             engineProvider()?.let { applyEngineSwitches(it) }
@@ -338,17 +332,13 @@ internal class WeTypeCompositionController(
         if (softKey.code != KeyEvent.KEYCODE_SPACE) lastSpaceTapAt = 0L
         val command = WeTypeKeyRouter.route(
             softKey,
-            WeTypeKeyActions(
-                readingTextSelect = refs.actions["READING_TEXT_SELECT"],
-                plainText = refs.actions["PLAIN_TEXT"],
-                alphabet = refs.actions["ALPHABET"],
-            ),
+            actions,
             shell.hasComposition(),
         ) ?: return false
         return when (command) {
             is WeTypeKeyCommand.CommitThenInsert -> {
                 val text = if (command.mapPunctuation) {
-                    refs.punctuation.convert(command.text)
+                    candidateHost.convertPunctuation(command.text)
                 } else {
                     command.text
                 }
@@ -671,12 +661,8 @@ internal class WeTypeCompositionController(
     }
 
     fun handleReadingCandidate(candidate: Any): Boolean {
-        val refs = refsProvider() ?: return false
         if (shell.buffer.isEmpty()) return false
-        if (WeTypeCandidateRenderer.description(refs, candidate) != READING_MARKER) return false
-        val syllable = runCatching {
-            refs.fieldCandidateSecondary.get(candidate) as? CharSequence
-        }.getOrNull()?.toString() ?: return false
+        val syllable = candidateHost.readingSyllable(candidate) ?: return false
         val index = shell.batch?.syllables?.indexOf(syllable) ?: -1
         if (index < 0) return false
         Log.i("WeType shell syllable select \"$syllable\" index=$index")
@@ -734,7 +720,7 @@ internal class WeTypeCompositionController(
 
     /** Left syllable column (9-key): alternative readings of the current unit. */
     private fun pushShellSyllables(batch: EngineBatch?) =
-        candidateHost.showSyllables(refsProvider(), batch)
+        candidateHost.showSyllables(batch)
 
     private fun setShellComposing(text: CharSequence) = candidateHost.setComposing(text)
 
@@ -743,8 +729,7 @@ internal class WeTypeCompositionController(
 
     private fun pushShellCandidates() {
         val batch = shell.batch ?: return
-        val refs = refsProvider() ?: return
-        val built = buildList(refs, batch) ?: run {
+        val built = buildList(batch) ?: run {
             selectIndices = emptyMap()
             selectCovers = emptyMap()
             emptyList()
@@ -841,23 +826,20 @@ internal class WeTypeCompositionController(
                     words = more.words.subList(0, end),
                     covers = if (more.covers.size >= end) more.covers.subList(0, end) else more.covers,
                 )
-                val currentRefs = refsProvider()
-                if (currentRefs != null) {
-                    val oldIndices = selectIndices
-                    val oldCovers = selectCovers
-                    val built = runCatching { buildList(currentRefs, suffix) }.getOrNull()
-                    if (built != null) {
-                        selectIndices = oldIndices + selectIndices
-                        selectCovers = oldCovers + selectCovers
-                        candidateHost.appendPageableCandidates(built)
-                        Log.i(
-                            "WeType more candidates appended ${built.size} " +
-                                "total=${shell.batch?.words?.size ?: 0} input=${more.input}"
-                        )
-                    } else {
-                        selectIndices = oldIndices
-                        selectCovers = oldCovers
-                    }
+                val oldIndices = selectIndices
+                val oldCovers = selectCovers
+                val built = runCatching { buildList(suffix) }.getOrNull()
+                if (built != null) {
+                    selectIndices = oldIndices + selectIndices
+                    selectCovers = oldCovers + selectCovers
+                    candidateHost.appendPageableCandidates(built)
+                    Log.i(
+                        "WeType more candidates appended ${built.size} " +
+                            "total=${shell.batch?.words?.size ?: 0} input=${more.input}"
+                    )
+                } else {
+                    selectIndices = oldIndices
+                    selectCovers = oldCovers
                 }
                 pushShellSyllables(shell.batch)
                 paging.complete(gen)
@@ -1043,9 +1025,8 @@ internal class WeTypeCompositionController(
 
     private fun publishCandidates(reading: String, batch: EngineBatch) {
         if (lastReading != reading) return
-        val refs = refsProvider() ?: return
         if (!candidateHost.canPublish()) return
-        val built = buildList(refs, batch) ?: run {
+        val built = buildList(batch) ?: run {
             selectIndices = emptyMap()
             selectCovers = emptyMap()
             emptyList()
@@ -1066,21 +1047,8 @@ internal class WeTypeCompositionController(
 
     private fun showAssociation(batch: EngineBatch) {
         if (!XSharedPreferences.getBoolean(ASSOCIATION_SWITCH, true)) return
-        val refs = refsProvider() ?: return
         if (!candidateHost.canPublish()) return
-        val built = ArrayList<Any>()
-        val seen = HashSet<String>()
-        val indexMap = LinkedHashMap<String, Int>()
-        for (i in batch.words.indices) {
-            val word = batch.words[i].trim()
-            if (word.isEmpty() || !seen.add(word)) continue
-            val candidate = runCatching {
-                WeTypeCandidateRenderer.createCandidate(refs, word, SEQ_MARKER)
-            }.getOrNull() ?: continue
-            indexMap[word] = batch.indices[i]
-            built.add(candidate)
-        }
-        if (built.isEmpty()) return
+        val (built, indexMap) = candidateHost.buildAssociationCandidates(batch) ?: return
         associationEpoch++
         associationIndices = indexMap
         candidateHost.showAssociations(built)
@@ -1151,11 +1119,8 @@ internal class WeTypeCompositionController(
         return !current.isNullOrEmpty() && current != commitReading
     }
 
-    private fun buildList(
-        refs: GboardRefs,
-        batch: EngineBatch,
-    ): List<Any>? {
-        val result = WeTypeCandidateRenderer.buildList(refs, batch) ?: return null
+    private fun buildList(batch: EngineBatch): List<Any>? {
+        val result = candidateHost.buildList(batch) ?: return null
         selectIndices = result.selectIndices
         selectCovers = result.selectCovers
         return result.candidates
