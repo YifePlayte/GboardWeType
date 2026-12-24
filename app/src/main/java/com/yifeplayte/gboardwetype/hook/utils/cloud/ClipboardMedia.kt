@@ -6,6 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.CancellationException
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -119,10 +120,15 @@ object ClipboardMedia {
         }
     }
 
-    fun put(url: String, data: ByteArray) {
+    private fun checkCancelled(cancelled: () -> Boolean) {
+        if (cancelled()) throw CancellationException("clipboard transfer cancelled")
+    }
+
+    fun put(url: String, data: ByteArray, cancelled: () -> Boolean = { false }) {
         var currentUrl = url
         var redirects = 0
         while (true) {
+            checkCancelled(cancelled)
             requireHttps(currentUrl)
             val conn = URL(currentUrl).openConnection() as HttpURLConnection
             try {
@@ -134,7 +140,16 @@ object ClipboardMedia {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/octet-stream")
                 conn.setFixedLengthStreamingMode(data.size)
-                conn.outputStream.use { it.write(data) }
+                conn.outputStream.use { output ->
+                    var offset = 0
+                    while (offset < data.size) {
+                        checkCancelled(cancelled)
+                        val n = minOf(16 * 1024, data.size - offset)
+                        output.write(data, offset, n)
+                        offset += n
+                    }
+                }
+                checkCancelled(cancelled)
                 val code = conn.responseCode
                 if (code == 307 || code == 308) {
                     val location = conn.getHeaderField("Location")
@@ -151,10 +166,15 @@ object ClipboardMedia {
         }
     }
 
-    fun get(url: String, maxBytes: Int): ByteArray {
+    fun get(
+        url: String,
+        maxBytes: Int,
+        cancelled: () -> Boolean = { false },
+    ): ByteArray {
         var currentUrl = url
         var redirects = 0
         while (true) {
+            checkCancelled(cancelled)
             requireHttps(currentUrl)
             val conn = URL(currentUrl).openConnection() as HttpURLConnection
             try {
@@ -163,6 +183,7 @@ object ClipboardMedia {
                 conn.useCaches = false
                 conn.instanceFollowRedirects = false
                 conn.requestMethod = "GET"
+                checkCancelled(cancelled)
                 val code = conn.responseCode
                 if (code in 300..399) {
                     val location = conn.getHeaderField("Location")
@@ -176,6 +197,7 @@ object ClipboardMedia {
                 val buffer = ByteArray(16 * 1024)
                 conn.inputStream.use { input ->
                     while (true) {
+                        checkCancelled(cancelled)
                         val n = input.read(buffer)
                         if (n < 0) break
                         if (out.size() + n > maxBytes) throw IOException("COS download too large")

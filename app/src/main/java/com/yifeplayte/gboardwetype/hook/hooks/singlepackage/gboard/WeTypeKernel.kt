@@ -275,6 +275,9 @@ object WeTypeKernel : BaseHook() {
     @Volatile
     private var engineReceiver: BroadcastReceiver? = null
 
+    @Volatile
+    private var runtimeActive = false
+
     /** True while committing a candidate we selected ourselves (skip substitution). */
     @Volatile
     private var committingOurSelection = false
@@ -330,6 +333,7 @@ object WeTypeKernel : BaseHook() {
     private fun refreshGroupFromPush(context: Context) {
         if (!pushRefreshPending.compareAndSet(false, true)) return
         pushExecutor.execute {
+            if (!runtimeActive) return@execute
             try {
                 val daemon = weTypeEngine ?: return@execute
                 val liveIdentity = daemon.currentIdentityJson()
@@ -341,6 +345,7 @@ object WeTypeKernel : BaseHook() {
                 }.onFailure {
                     Log.w("WeType group refresh from push failed", it)
                 }.getOrNull() ?: return@execute
+                if (!runtimeActive) return@execute
                 Log.i(
                     "WeType group refresh from push id=${group.groupId} " +
                         "fs=${group.funcSwitch} hv=${group.hotWordVersion}",
@@ -377,25 +382,31 @@ object WeTypeKernel : BaseHook() {
         identityJson: String,
         attempt: Int = 0,
     ) {
-        if (!XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)) return
+        if (!runtimeActive || !XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)) return
         val started = runCatching {
             WeTypePush.initialize(
                 File(baseDir, "lib"),
                 File(baseDir, "work"),
                 identityJson,
-                onNotify = { type, data -> handlePushNotify(context, type, data) },
+                onNotify = { type, data ->
+                    if (runtimeActive) handlePushNotify(context, type, data)
+                },
                 onConnection = { connected ->
-                    if (connected) ClipboardSync.onWsConnected()
+                    if (runtimeActive && connected) ClipboardSync.onWsConnected()
                 },
                 onResult = { ready ->
-                    Log.i("WeType push -> $ready")
-                    if (!ready) schedulePushRetry(context, baseDir, identityJson, attempt)
+                    if (runtimeActive) {
+                        Log.i("WeType push -> $ready")
+                        if (!ready) schedulePushRetry(context, baseDir, identityJson, attempt)
+                    }
                 },
             )
         }.onFailure {
             Log.w("WeType push init failed", it)
         }.isSuccess
-        if (!started) schedulePushRetry(context, baseDir, identityJson, attempt)
+        if (!started && runtimeActive) {
+            schedulePushRetry(context, baseDir, identityJson, attempt)
+        }
     }
 
     private fun schedulePushRetry(
@@ -404,13 +415,17 @@ object WeTypeKernel : BaseHook() {
         identityJson: String,
         attempt: Int,
     ) {
-        if (!XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)) return
+        if (!runtimeActive || !XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)) return
         val delay = PUSH_RETRY_DELAYS.getOrElse(attempt) { PUSH_RETRY_MAX_DELAY_MS }
         Log.i("WeType push retry in ${delay}ms attempt=${attempt + 1}")
         mainHandler.postDelayed({
-            if (!XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)) return@postDelayed
+            if (!runtimeActive ||
+                !XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)
+            ) return@postDelayed
             pushExecutor.execute {
-                initPushWithRetry(context, baseDir, identityJson, attempt + 1)
+                if (runtimeActive) {
+                    initPushWithRetry(context, baseDir, identityJson, attempt + 1)
+                }
             }
         }, delay)
     }
@@ -429,6 +444,32 @@ object WeTypeKernel : BaseHook() {
         }.onFailure { Log.w("WeType runtime status write failed", it) }
     }
 
+    private fun releaseRuntime(context: Context, reason: String, clearClipboard: Boolean) {
+        runtimeActive = false
+        val receiver = engineReceiver
+        engineReceiver = null
+        if (receiver != null) {
+            runCatching { context.unregisterReceiver(receiver) }
+                .onFailure { Log.w("WeType receiver unregister failed", it) }
+        }
+        mainHandler.removeCallbacksAndMessages(null)
+        pushRefreshPending.set(false)
+        WeTypePush.stop()
+        if (clearClipboard) ClipboardSync.clear(context) else ClipboardSync.stop()
+        WeTypeCos.unbind()
+        val activeEngine = weTypeEngine
+        engine = null
+        weTypeEngine = null
+        refs = null
+        imeService = null
+        executor.shutdownNow()
+        feedExecutor.shutdownNow()
+        pushExecutor.shutdownNow()
+        runCatching { activeEngine?.stop() }
+            .onFailure { Log.w("WeType engine stop failed", it) }
+        Log.i("WeType kernel released: $reason")
+    }
+
     private fun setup(context: Context) {
         if (!XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)) {
             // The module cleared the import. Clean everything this module
@@ -438,19 +479,18 @@ object WeTypeKernel : BaseHook() {
             val guestDir = File(context.dataDir, "app_${EngineGuest.DIR_NAME}")
             runCatching { guestDir.deleteRecursively() }
             DexKitCache.clearCache(context)
-            ClipboardSync.clear(context)
-            WeTypePush.stop()
+            releaseRuntime(context, "engine not imported", clearClipboard = true)
             Log.lsposed("WeType kernel skipped: engine not imported (guest + cache cleaned)")
             return
         }
         val baseDir = context.getDir(EngineGuest.DIR_NAME, Context.MODE_PRIVATE)
         val meta = File(baseDir, EngineGuest.META_NAME)
         if (!EngineGuest.isImported(meta)) {
-            ClipboardSync.clear(context)
-            WeTypePush.stop()
+            releaseRuntime(context, "engine metadata invalid", clearClipboard = true)
             Log.lsposed("WeType kernel skipped: engine not imported")
             return
         }
+        runtimeActive = true
         Log.i("WeType kernel init Gboard version=${hostVersion(context)}")
         val refsResult = runCatching {
             DexKitCache.open(context, context.applicationInfo.sourceDir)
@@ -463,12 +503,16 @@ object WeTypeKernel : BaseHook() {
                 listOf("DexKitCache"),
                 refsResult.exceptionOrNull()?.message ?: "Gboard structure resolution failed",
             )
+            releaseRuntime(context, "DexKitCache unavailable", clearClipboard = false)
             return
         }
         this.refs = refs
         val moduleApk = ModuleApk.locate()
         if (moduleApk == null) {
             Log.lsposedError("Cannot locate the module APK in Gboard")
+            writeRuntimeStatus(baseDir, listOf("ModuleApk"), "Module APK not found")
+            releaseRuntime(context, "module APK missing", clearClipboard = false)
+            return
         } else {
             // Dedicated app-private dir: does not overlap Gboard's own files.
             val baseDir = context.getDir("wetype_engine_guest", Context.MODE_PRIVATE)
@@ -615,12 +659,18 @@ object WeTypeKernel : BaseHook() {
                 engineReceiver = receiver
             }
             executor.execute {
+                if (!runtimeActive) return@execute
                 runCatching { daemon.ensureStarted() }
+                if (!runtimeActive) return@execute
                 val liveIdentity = daemon.currentIdentityJson().ifBlank { identityJson }
                 if (liveIdentity.isNotBlank()) {
                     // Keep wetap init/retry off the engine startup executor so
                     // engine login and group sync are not blocked by its 5s latch.
-                    pushExecutor.execute { initPushWithRetry(context, baseDir, liveIdentity) }
+                    pushExecutor.execute {
+                        if (runtimeActive) {
+                            initPushWithRetry(context, baseDir, liveIdentity)
+                        }
+                    }
                 }
                 runCatching {
                     Log.i("WeType engine net -> ${daemon.networkLogin()}")
@@ -628,10 +678,12 @@ object WeTypeKernel : BaseHook() {
                 // Real libime_net login completes asynchronously (handshake +
                 // WebSocket); give it time to finish before notifying GROUP.
                 runCatching { Thread.sleep(2000) }
+                if (!runtimeActive) return@execute
                 if (liveIdentity.isNotBlank()) {
                     val pairingName = DeviceName.forPairing()
                     runCatching {
                         val group = WeChatPairing.fetchGroupInfo(liveIdentity, pairingName)
+                        if (!runtimeActive) return@execute
                         Log.i("WeType group sync id=${group.groupId} fs=${group.funcSwitch} " +
                             "hv=${group.hotWordVersion}")
                         daemon.setGroupSync(group.groupId, group.funcSwitch, group.hotWordVersion)

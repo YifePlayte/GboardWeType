@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CancellationException
 
 class ClipboardMediaTest {
     @Test
@@ -53,6 +54,16 @@ class ClipboardMediaTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             ClipboardMedia.put("https://example.com/upload", byteArrayOf(1))
+        }
+    }
+
+    @Test
+    fun cancelledTransferStopsBeforeNetwork() {
+        assertThrows(CancellationException::class.java) {
+            ClipboardMedia.get("https://example.com/file", 1024) { true }
+        }
+        assertThrows(CancellationException::class.java) {
+            ClipboardMedia.put("https://example.com/upload", byteArrayOf(1)) { true }
         }
     }
 

@@ -4,7 +4,9 @@ import android.util.Log
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Performs the engine's COS transfers in-process.
@@ -22,21 +24,52 @@ object WeTypeCos {
 
     @Volatile
     private var daemon: EngineDaemon? = null
-    private val executor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "GboardWeTypeCos").apply { isDaemon = true }
-    }
+    @Volatile
+    private var executor: ExecutorService? = null
 
+    private fun createExecutor(): ExecutorService =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "GboardWeTypeCos").apply { isDaemon = true }
+        }
+
+    @Synchronized
     fun bind(engine: EngineDaemon) {
         daemon = engine
+        if (executor == null || executor!!.isShutdown) executor = createExecutor()
+    }
+
+    @Synchronized
+    fun unbind() {
+        daemon = null
+        executor?.shutdownNow()
+        executor = null
     }
 
     /** Called from native (NativeEngine.cosTransfer) when the engine needs a transfer. */
     @JvmStatic
     fun transfer(url: String, path: String, upload: Boolean, job: Int) {
-        executor.execute { run(url, path, upload, job) }
+        val target: EngineDaemon
+        val ex: ExecutorService
+        synchronized(this) {
+            target = daemon ?: return
+            ex = executor ?: return
+        }
+        runCatching {
+            ex.execute { run(target, url, path, upload, job) }
+        }.onFailure {
+            if (it !is RejectedExecutionException) {
+                Log.w(TAG, "cos job=$job enqueue failed", it)
+            }
+        }
     }
 
-    private fun run(url: String, path: String, upload: Boolean, job: Int) {
+    private fun run(
+        daemon: EngineDaemon,
+        url: String,
+        path: String,
+        upload: Boolean,
+        job: Int,
+    ) {
         var code = -1
         try {
             val file = File(path)
@@ -71,6 +104,6 @@ object WeTypeCos {
             Log.w(TAG, "cos ${if (upload) "upload" else "download"} job=$job failed", t)
             code = -1
         }
-        runCatching { daemon?.cosCompleted(job, code) }
+        runCatching { daemon.cosCompleted(job, code) }
     }
 }

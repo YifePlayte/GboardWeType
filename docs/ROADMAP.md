@@ -11,7 +11,7 @@
 
 ## Phase 1：稳定性与协议补齐（核心代码债）
 
-- [ ] **生命周期清理**：给 `WeTypeKernel` 增加统一释放路径（注销 receiver、关闭三个 executor）；`WeTypePush` 去掉阻塞式 `latch.await(5s)` 或移到独立线程；`ClipboardSync` 媒体任务加取消/重试和统一关闭。
+- [x] **生命周期清理**：`WeTypeKernel` 增加统一 `releaseRuntime`（注销 receiver、停止推送/剪贴板/COS、关闭三个 executor、停止引擎），未导入/元数据无效/DexKit 或模块 APK 失败均走释放路径；`WeTypePush` 改为异步回调 + 5 秒超时；`ClipboardSync` 增加代际取消、媒体传输 2 次重试、`stop()`/`clear()` 统一关闭，大文本 COS 移入媒体 executor；设备A 验证正常启动与清除导入路径（日志 `WeType kernel released: engine not imported`，无 guest/prefs 残留）。
   - 验收：清除导入/引擎失败/重建后无线程/监听器残留。
 - [ ] **错误处理收敛**：分批审计 `runCatching`，区分可忽略错误与关键错误；建立统一诊断入口，关键失败写入 `runtime-status.json` 和设置页状态。
   - 验收：关键路径失败不再只有 logcat。
