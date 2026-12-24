@@ -91,8 +91,8 @@
 
 ## 剩余项评估（当前停止继续优化的边界）
 
-- **5B 设备脚本 / UI 配对端到端**：设备 UI 自动化依赖分辨率和界面文案，维护成本高；已有 设备A 手工/脚本化回归与宿主机完整配对验证，暂不引入脆弱 UI 自动化，待 CI/设备农场可用时再做。
-- **5C 更深拆分**：`WeTypeKernel` 组合流程与 Gboard hook 强耦合，继续拆需要完整真机输入回归兜底；`jinterop.c` 的 JNI 表/命令协议已按职责拆到独立头文件，转为独立编译单元需暴露大量共享状态，风险大于收益；`ClipboardSync`/`WeChatPairing` 已按职责拆出核心模块，继续切分易过度碎片化。
+- **5B 输入级设备回归 / UI 配对端到端**：已新增 `regression_test_device.sh` 覆盖安装/UI/导入/引擎启动/清除/恢复；MediaStore 与剪贴板图片仍依赖临时 helper APK，输入级键盘操作/配对 UI 自动化依赖屏幕与界面文案，维护成本高，待 CI/设备农场或真实需求出现时再扩展。
+- **5C 更深拆分**：`WeTypeKernel` 已拆出输入适配、候选渲染、ShellState/Formatter、CloudRuntime、EngineConfig，但组合流程仍与 Gboard hook 强耦合，输入级回归护栏尚未自动化，继续拆风险高；`jinterop.c` 的 JNI 表/命令协议已按职责拆到独立头文件，转为独立编译单元需暴露大量共享状态，收益低于复杂度；`ClipboardSync` 已拆出 Policy/Media/ImageStore，进一步拆发送/接收编排易过度碎片化。
 - **5D detekt/ktlint**：会新增插件依赖、校验元数据和大基线；当前 `:app:check` 已包含 JVM 单测、native 测试与 Android lint，暂不叠加额外风格门禁。
 - **5E 分支/CI/正式签名/bundle**：需要用户确认或提供 secrets/keystore，无法由助手单方面决定。
 
