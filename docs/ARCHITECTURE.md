@@ -15,7 +15,10 @@
 └── 无 Service/常驻线程；关闭界面后不保留后台组件
 
 Gboard 进程 (com.google.android.inputmethod.latin)
-├── LSPosed 注入 WeTypeKernel
+├── LSPosed 注入 WeTypeKernel（Gboard hook 适配/生命周期）
+│   ├── WeTypeCompositionController（组合状态、按键、候选/联想与云事件编排）
+│   ├── WeTypeEditorHost / WeTypeCandidateHost（窄宿主端口）
+│   ├── WeTypeCompositionPipeline（feed/main 串行与 pending commit）
 │   ├── WeTypeCandidateRenderer（候选对象构建/反射）
 │   ├── WeTypeInputAdapter（按键解析/会话 profile/输入上下文）
 │   ├── WeTypeShellFormatter / WeTypeShellState（组合显示、缓冲、回删与提交规划）
@@ -47,21 +50,16 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在进程内解压、
 修补并加载引擎。root 不可用时导入/清除快速失败并显示本地化原因。
 
-### WeTypeKernel 解耦边界（准备阶段）
+### WeTypeKernel 解耦边界（已完成）
 
-- **纯状态/决策层（已拆出，可 JVM 单测）**：
-  - `WeTypeShellFormatter`：显示、分隔符、T9 映射、缓冲切片纯函数。
-  - `WeTypeShellState`：组合缓冲、generation、`applyDropLast` 回删协调、`planCommit` 提交规划、raw commit 与清空。
-  - `WeTypeKeyRouter`：`SoftKey + WeTypeKeyActions + hasComposition → WeTypeKeyCommand`，Gboard 键码/动作分类不再散落在执行体中。
-  - `WeTypeCandidatePaging`：候选预取、翻页、结束与加载上限状态机。
-  - `WeTypeInputAdapter` / `WeTypeCandidateRenderer` / `WeTypeEngineConfig`：输入/候选适配与引擎配置映射。
-  - `WeTypeEditorHost`：窄编辑器端口，承接 `InputConnection` 提交/组合文本/清空/上下文抓取/双击空格句号。
-  - `WeTypeCandidateHost`：窄候选输出端口，承接 Gboard OutputProcessor consumer、候选/联想发布、分页 holder 反射。
-  - `WeTypeCompositionPipeline`：组合调度管线，承接有序 feed 队列、feed/main 串行、pending commit/context 与 `postAfterFeeds` 选择/联想结果回调，可用 fake engine + executor 单测。
-- **仍在 Kernel 的组合执行与宿主绑定**：
-  - `setup` hook 注册、`GboardRefs`/DexKit 反射、`InputMethodService` 生命周期与 Gboard hook 回调。
-  - append/backspace/commitShell/fetch、候选/联想状态更新、云候选事件与组合流程编排。
-- **下一步解耦前提**：设备A 回归已覆盖 26 键、组合回删、空格提交、联想条显示/隐藏、删除与标点；下一步可将上述组合编排迁入组合控制器，复用 `WeTypeCompositionPipeline` 与两个宿主端口，hook 注册/发现保留为 Gboard 适配层。
+- **Gboard 适配层 `WeTypeKernel`**（约 977 行）：
+  - 生命周期与兼容性检查、引擎/云端 receiver、DexKit 反射与 Gboard hook 注册/回调。
+  - 只把按键/候选/提交/生命周期事件转发给 `WeTypeCompositionController`，自身不再持有组合缓冲、候选状态、分页或 feed/main 管线。
+- **组合控制器 `WeTypeCompositionController`**（约 1175 行）：
+  - 持有组合 shell、候选/联想状态、分页状态、engine input/reading 状态与云候选事件。
+  - 承接按键分发、append/backspace/commit/fetch、候选渲染/联想发布、分页预取与引擎事件。
+  - 通过窄端口与纯状态组件工作：`WeTypeShellState`、`WeTypeKeyRouter`、`WeTypeCandidatePaging`、`WeTypeCompositionPipeline`、`WeTypeEditorHost`、`WeTypeCandidateHost`、`WeTypeEngineConfig`、`WeTypeInputAdapter`、`WeTypeCandidateRenderer`。
+- **可独立 JVM 单测的组件**：ShellFormatter/ShellState、KeyRouter、CandidatePaging、CompositionPipeline、ClipboardPolicy/Media、协议 fixtures 等；Gboard 集成行为由 设备A 回归覆盖（T9/26 键、回删、空格提交、联想条、删除、标点、清除恢复）。
 
 ## 身份与协议
 
