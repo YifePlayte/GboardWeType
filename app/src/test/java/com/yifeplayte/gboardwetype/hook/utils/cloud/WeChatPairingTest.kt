@@ -57,7 +57,7 @@ class WeChatPairingTest {
                 varintField(3, 13),
                 varintField(5, 0),
             ),
-            WeChatPairing.encodeGetGroupInfoRequest(uin),
+            WeChatCodec.encodeGetGroupInfoRequest(uin),
         )
         assertArrayEquals(
             concat(
@@ -66,7 +66,7 @@ class WeChatPairingTest {
                 varintField(3, 3),
                 varintField(4, 42),
             ),
-            WeChatPairing.encodeClipboardStateRequest(uin, 42),
+            WeChatCodec.encodeClipboardStateRequest(uin, 42),
         )
         val payload = "你好".toByteArray()
         val message = concat(
@@ -81,7 +81,7 @@ class WeChatPairingTest {
                 bytesField(3, message),
                 varintField(4, 1234567),
             ),
-            WeChatPairing.encodeSendClipboardMessageRequest(
+            WeChatCodec.encodeSendClipboardMessageRequest(
                 uin = uin,
                 groupId = 1234567,
                 type = 6,
@@ -118,13 +118,13 @@ class WeChatPairingTest {
         )
         assertArrayEquals(
             expected,
-            WeChatPairing.encodeApiEnvelope(uin, 34, body, deviceInfo, stamp),
+            WeChatCodec.encodeApiEnvelope(uin, 34, body, deviceInfo, stamp),
         )
     }
 
     @Test
     fun signsApiHeadersFixture() {
-        val headers = WeChatPairing.apiHeaders(
+        val headers = WeChatCodec.apiHeaders(
             body = byteArrayOf(1, 2, 3),
             uin = 1234567890123456L,
             subCommand = 34,

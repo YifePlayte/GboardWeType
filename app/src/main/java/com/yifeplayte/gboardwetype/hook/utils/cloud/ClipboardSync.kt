@@ -1,16 +1,12 @@
 package com.yifeplayte.gboardwetype.hook.utils.cloud
 
 import android.content.ClipData
-import android.content.ContentUris
 import android.content.ClipboardManager
-import android.content.ContentValues
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.provider.MediaStore
 import android.util.Log
 import com.yifeplayte.gboardwetype.engine.WeTypeProtocol
 import org.json.JSONObject
@@ -243,9 +239,9 @@ object ClipboardSync {
         stop()
         runCatching { context.deleteSharedPreferences(PREF_NAME) }
         if (oldImageUri.isNotBlank()) {
-            runCatching { context.contentResolver.delete(Uri.parse(oldImageUri), null, null) }
+            ClipboardImageStore.delete(context, Uri.parse(oldImageUri))
         }
-        Thread({ cleanupSavedImages(context, keep = null) }, "GboardWeTypeClipboardCleanup")
+        Thread({ ClipboardImageStore.cleanup(context, keep = null) }, "GboardWeTypeClipboardCleanup")
             .apply { isDaemon = true }
             .start()
     }
@@ -851,19 +847,17 @@ object ClipboardSync {
             val ctx = synchronized(lock) {
                 if (isMediaCurrent(epoch)) appContext else null
             } ?: throw CancellationException("clipboard media task cancelled")
-            val uri = saveImageToMediaStore(ctx, decoded, kind)
+            val uri = ClipboardImageStore.save(ctx, decoded, kind)
                 ?: throw IOException("save image failed")
             if (!isMediaCurrent(epoch)) {
-                runCatching { ctx.contentResolver.delete(uri, null, null) }
+                ClipboardImageStore.delete(ctx, uri)
                 throw CancellationException("clipboard media task cancelled")
             }
             SavedImage(uri, kind, decoded.size, md5)
         }
         result.onSuccess { saved ->
             if (!isMediaCurrent(epoch)) {
-                runCatching {
-                    appContext?.contentResolver?.delete(saved.uri, null, null)
-                }
+                appContext?.let { ClipboardImageStore.delete(it, saved.uri) }
                 Log.i(TAG, "clipboard sync imageCos cancelled")
                 return@onSuccess
             }
@@ -879,66 +873,6 @@ object ClipboardSync {
         }.onFailure { error ->
             logMediaFailure("imageCos", error, epoch)
         }
-    }
-
-    private fun cleanupSavedImages(context: Context, keep: Uri?) {
-        runCatching {
-            val resolver = context.contentResolver
-            val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            val selection = "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
-            val args = arrayOf("${Environment.DIRECTORY_PICTURES}/WeType%")
-            val saved = ArrayList<Uri>()
-            resolver.query(
-                collection,
-                arrayOf(MediaStore.Images.Media._ID),
-                selection,
-                args,
-                null,
-            )?.use { cursor ->
-                val idIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                while (cursor.moveToNext()) {
-                    saved.add(ContentUris.withAppendedId(collection, cursor.getLong(idIndex)))
-                }
-            }
-            for (uri in saved) {
-                if (keep != null && uri == keep) continue
-                runCatching { resolver.delete(uri, null, null) }
-            }
-        }.onFailure { Log.w(TAG, "clipboard sync cleanup images failed", it) }
-    }
-
-    private fun saveImageToMediaStore(
-        context: Context,
-        bytes: ByteArray,
-        kind: ClipboardMedia.ImageKind,
-    ): Uri? {
-        val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(
-                MediaStore.Images.Media.DISPLAY_NAME,
-                "wetype_${System.currentTimeMillis()}.${kind.extension}",
-            )
-            put(MediaStore.Images.Media.MIME_TYPE, kind.mime)
-            put(
-                MediaStore.Images.Media.RELATIVE_PATH,
-                "${Environment.DIRECTORY_PICTURES}/WeType",
-            )
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val uri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: return null
-        val written = runCatching {
-            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("openOutput failed")
-        }.onFailure {
-            Log.w(TAG, "clipboard sync save image failed", it)
-        }.isSuccess
-        if (!written) {
-            runCatching { resolver.delete(uri, null, null) }
-            return null
-        }
-        val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
-        runCatching { resolver.update(uri, done, null, null) }
-        return uri
     }
 
     private fun applyRemoteImage(
@@ -963,7 +897,7 @@ object ClipboardSync {
         } ?: return
         mainHandler.post {
             if (!isMediaCurrent(epoch)) {
-                runCatching { ctx.contentResolver.delete(uri, null, null) }
+                ClipboardImageStore.delete(ctx, uri)
                 Log.i(TAG, "clipboard sync imageCos cancelled")
                 return@post
             }
@@ -983,15 +917,13 @@ object ClipboardSync {
                         "version=${message.version} from=${message.fromUin}",
                 )
                 if (previousUri.isNotBlank() && previousUri != uri.toString()) {
-                    runCatching {
-                        ctx.contentResolver.delete(Uri.parse(previousUri), null, null)
-                    }
+                    ClipboardImageStore.delete(ctx, Uri.parse(previousUri))
                 }
             }.onFailure {
                 Log.w(TAG, "clipboard sync apply image failed", it)
                 reportIssue("apply image failed: ${it.message ?: it.javaClass.simpleName}")
             }
-            submitMedia(epoch) { cleanupSavedImages(ctx, keep = uri) }
+            submitMedia(epoch) { ClipboardImageStore.cleanup(ctx, keep = uri) }
         }
     }
 

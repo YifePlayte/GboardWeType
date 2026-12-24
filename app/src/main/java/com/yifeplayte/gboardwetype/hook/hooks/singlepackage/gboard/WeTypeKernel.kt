@@ -8,6 +8,7 @@ import android.os.Looper
 import android.view.inputmethod.InputConnection
 import com.yifeplayte.gboardwetype.hook.hooks.BaseHook
 import com.yifeplayte.gboardwetype.hook.utils.DexKitCache
+import com.yifeplayte.gboardwetype.hook.utils.GboardCompatibility
 import com.yifeplayte.gboardwetype.hook.utils.GboardRefs
 import com.yifeplayte.gboardwetype.hook.utils.Log
 import com.yifeplayte.gboardwetype.hook.utils.ModuleApk
@@ -57,9 +58,9 @@ object WeTypeKernel : BaseHook() {
     // Installed even when the switch is off so it can be toggled live.
     override val isEnabled get() = true
 
-    private const val KERNEL_MARKER = "gboard_wetype_kernel"
-    private const val SEQ_MARKER = "gboard_wetype_seq"
-    private const val READING_MARKER = "gboard_wetype_reading"
+    private const val KERNEL_MARKER = WeTypeCandidateRenderer.KERNEL_MARKER
+    private const val SEQ_MARKER = WeTypeCandidateRenderer.SEQ_MARKER
+    private const val READING_MARKER = WeTypeCandidateRenderer.READING_MARKER
     private const val CLOUD_SWITCH = "enable_cloud_association"
     private const val ENGINE_LOG_SWITCH = "enable_engine_log"
     private const val PLUS_SMART_SPELLING = "plus_smart_spelling"
@@ -80,8 +81,6 @@ object WeTypeKernel : BaseHook() {
     private const val IDENTITY_KEY = "wechat_identity"
     private const val SNAPSHOT_TOKEN_KEY = EngineProtocol.TOKEN_KEY
     private const val MODULE_PACKAGE = "com.yifeplayte.gboardwetype"
-    private val PUSH_RETRY_DELAYS = longArrayOf(5_000L, 15_000L, 30_000L)
-    private const val PUSH_RETRY_MAX_DELAY_MS = 60_000L
     private const val MIN_INPUT_LENGTH = 1
     private const val MAX_CONTEXT_CHARS = 2000
     private const val ENGINE_RETRY_MILLIS = 30_000L
@@ -99,10 +98,6 @@ object WeTypeKernel : BaseHook() {
         Thread(runnable, "GboardWeTypeFeed").apply { isDaemon = true }
     }
     private val shellGeneration = java.util.concurrent.atomic.AtomicInteger()
-    private val pushExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "GboardWeTypePush").apply { isDaemon = true }
-    }
-    private val pushRefreshPending = AtomicBoolean(false)
     /** Commits queued on [feedExecutor] but not yet applied on the main thread. */
     private val pendingCommits = java.util.concurrent.atomic.AtomicInteger()
 
@@ -256,7 +251,7 @@ object WeTypeKernel : BaseHook() {
     private var runtimeActive = false
 
     @Volatile
-    private var runtimeStatusDir: File? = null
+    private var cloudRuntime: WeTypeCloudRuntime? = null
 
     /** True while committing a candidate we selected ourselves (skip substitution). */
     @Volatile
@@ -272,151 +267,9 @@ object WeTypeKernel : BaseHook() {
         }
     }
 
-    private fun handlePushNotify(context: Context, type: Int, data: ByteArray?) {
-        when (type) {
-            4, 7 -> ClipboardSync.onPushNotify(type, data)
-            2, 5, 6, 8, 9, 10 -> {
-                if (type == 9 && data != null) {
-                    WeChatPairing.parsePushGroupFuncSwitch(data)?.let {
-                        ClipboardSync.updateFuncSwitch(it.groupId, it.funcSwitch)
-                        broadcastGroupChanged(context, it.groupId, it.funcSwitch)
-                    }
-                }
-                refreshGroupFromPush(context)
-            }
-        }
-    }
-
-    private fun broadcastGroupChanged(
-        context: Context,
-        groupId: Long,
-        funcSwitch: Long,
-        hotWordVersion: Long? = null,
-    ) {
-        if (groupId <= 0L) return
-        val token = XSharedPreferences.getString(SNAPSHOT_TOKEN_KEY, "")
-        if (token.isBlank()) return
-        runCatching {
-            val payload = JSONObject()
-                .put("groupId", groupId)
-                .put("funcSwitch", funcSwitch)
-            if (hotWordVersion != null) payload.put("hotWordVersion", hotWordVersion)
-            val intent = Intent(EngineProtocol.ACTION_GROUP_CHANGED)
-                .setPackage(MODULE_PACKAGE)
-                .putExtra(EngineProtocol.EXTRA_TOKEN, token)
-                .putExtra(EngineProtocol.EXTRA_DATA, payload.toString())
-            context.sendBroadcast(intent)
-            Log.i("WeType group change broadcast id=$groupId fs=$funcSwitch")
-        }.onFailure { Log.w("WeType group change broadcast failed", it) }
-    }
-
-    private fun refreshGroupFromPush(context: Context) {
-        if (!pushRefreshPending.compareAndSet(false, true)) return
-        pushExecutor.execute {
-            if (!runtimeActive) return@execute
-            try {
-                val daemon = weTypeEngine ?: return@execute
-                val liveIdentity = daemon.currentIdentityJson()
-                    .ifBlank { XSharedPreferences.getString(IDENTITY_KEY, "") }
-                if (liveIdentity.isBlank()) return@execute
-                val pairingName = DeviceName.forPairing()
-                val group = runCatching {
-                    WeChatPairing.fetchGroupInfo(liveIdentity, pairingName)
-                }.onFailure {
-                    Log.w("WeType group refresh from push failed", it)
-                    reportRuntimeIssue("group", "group refresh failed", it)
-                }.getOrNull() ?: return@execute
-                if (!runtimeActive) return@execute
-                Log.i(
-                    "WeType group refresh from push id=${group.groupId} " +
-                        "fs=${group.funcSwitch} hv=${group.hotWordVersion}",
-                )
-                daemon.setGroupSync(group.groupId, group.funcSwitch, group.hotWordVersion)
-                ClipboardSync.configure(
-                    context.applicationContext,
-                    liveIdentity,
-                    pairingName,
-                    group.groupId,
-                    group.funcSwitch,
-                    group.devices.map { it.uin }.toSet(),
-                    onIssue = ::onClipboardIssue,
-                )
-                clearRuntimeIssue("group")
-                broadcastGroupChanged(
-                    context,
-                    group.groupId,
-                    group.funcSwitch,
-                    group.hotWordVersion,
-                )
-            } finally {
-                pushRefreshPending.set(false)
-            }
-        }
-    }
-
     private fun hookFailure(name: String, t: Throwable) {
         hookFailures.add(name)
         Log.w("WeType hook failed: $name", t)
-    }
-
-    private fun initPushWithRetry(
-        context: Context,
-        baseDir: File,
-        identityJson: String,
-        attempt: Int = 0,
-    ) {
-        if (!runtimeActive || !XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)) return
-        val started = runCatching {
-            WeTypePush.initialize(
-                File(baseDir, "lib"),
-                File(baseDir, "work"),
-                identityJson,
-                onNotify = { type, data ->
-                    if (runtimeActive) handlePushNotify(context, type, data)
-                },
-                onConnection = { connected ->
-                    if (runtimeActive && connected) ClipboardSync.onWsConnected()
-                },
-                onResult = { ready ->
-                    if (runtimeActive) {
-                        Log.i("WeType push -> $ready")
-                        if (ready) {
-                            clearRuntimeIssue("push")
-                        } else {
-                            reportRuntimeIssue("push", "wetap init failed")
-                            schedulePushRetry(context, baseDir, identityJson, attempt)
-                        }
-                    }
-                },
-            )
-        }.onFailure {
-            Log.w("WeType push init failed", it)
-            reportRuntimeIssue("push", "push init failed", it)
-        }.isSuccess
-        if (!started && runtimeActive) {
-            schedulePushRetry(context, baseDir, identityJson, attempt)
-        }
-    }
-
-    private fun schedulePushRetry(
-        context: Context,
-        baseDir: File,
-        identityJson: String,
-        attempt: Int,
-    ) {
-        if (!runtimeActive || !XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)) return
-        val delay = PUSH_RETRY_DELAYS.getOrElse(attempt) { PUSH_RETRY_MAX_DELAY_MS }
-        Log.i("WeType push retry in ${delay}ms attempt=${attempt + 1}")
-        mainHandler.postDelayed({
-            if (!runtimeActive ||
-                !XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)
-            ) return@postDelayed
-            pushExecutor.execute {
-                if (runtimeActive) {
-                    initPushWithRetry(context, baseDir, identityJson, attempt + 1)
-                }
-            }
-        }, delay)
     }
 
     private fun hostVersion(context: Context): String = runCatching {
@@ -432,18 +285,6 @@ object WeTypeKernel : BaseHook() {
         )
     }
 
-    private fun reportRuntimeIssue(source: String, message: String, error: Throwable? = null) {
-        runtimeStatusDir?.let { RuntimeDiagnostics.reportIssue(it, source, message, error) }
-    }
-
-    private fun clearRuntimeIssue(source: String) {
-        runtimeStatusDir?.let { RuntimeDiagnostics.clearIssue(it, source) }
-    }
-
-    private fun onClipboardIssue(source: String, message: String?) {
-        if (message == null) clearRuntimeIssue(source) else reportRuntimeIssue(source, message)
-    }
-
     private fun releaseRuntime(context: Context, reason: String, clearClipboard: Boolean) {
         runtimeActive = false
         val receiver = engineReceiver
@@ -453,8 +294,13 @@ object WeTypeKernel : BaseHook() {
                 .onFailure { Log.w("WeType receiver unregister failed", it) }
         }
         mainHandler.removeCallbacksAndMessages(null)
-        pushRefreshPending.set(false)
-        WeTypePush.stop()
+        val cloud = cloudRuntime
+        cloudRuntime = null
+        if (cloud != null) {
+            cloud.stop()
+        } else {
+            WeTypePush.stop()
+        }
         if (clearClipboard) ClipboardSync.clear(context) else ClipboardSync.stop()
         WeTypeCos.unbind()
         val activeEngine = weTypeEngine
@@ -464,10 +310,8 @@ object WeTypeKernel : BaseHook() {
         imeService = null
         executor.shutdownNow()
         feedExecutor.shutdownNow()
-        pushExecutor.shutdownNow()
         runCatching { activeEngine?.stop() }
             .onFailure { Log.w("WeType engine stop failed", it) }
-        runtimeStatusDir = null
         Log.i("WeType kernel released: $reason")
     }
 
@@ -491,9 +335,17 @@ object WeTypeKernel : BaseHook() {
             Log.lsposed("WeType kernel skipped: engine not imported")
             return
         }
+        val hostVersion = hostVersion(context)
+        val compatibility = GboardCompatibility.check(hostVersion)
+        if (!compatibility.supported) {
+            writeRuntimeStatus(baseDir, emptyList(), compatibility.message)
+            releaseRuntime(context, "unsupported Gboard $hostVersion", clearClipboard = false)
+            Log.lsposedWarn("WeType kernel disabled: ${compatibility.message}")
+            return
+        }
         runtimeActive = true
-        runtimeStatusDir = baseDir
-        Log.i("WeType kernel init Gboard version=${hostVersion(context)}")
+        cloudRuntime = WeTypeCloudRuntime(context, baseDir) { weTypeEngine }.also { it.start() }
+        Log.i("WeType kernel init Gboard version=$hostVersion")
         val refsResult = runCatching {
             DexKitCache.open(context, context.applicationInfo.sourceDir)
         }
@@ -619,11 +471,10 @@ object WeTypeKernel : BaseHook() {
                                             DeviceName.forPairing(),
                                             groupId,
                                             funcSwitch,
-                                            onIssue = ::onClipboardIssue,
+                                            onIssue = { source, message -> cloudRuntime?.onClipboardIssue(source, message) },
                                         )
-                                        clearRuntimeIssue("group")
-                                        broadcastGroupChanged(
-                                            context,
+                                        cloudRuntime?.clearIssue("group")
+                                        cloudRuntime?.broadcastGroupChanged(
                                             groupId,
                                             funcSwitch,
                                             payload.optLong("hotWordVersion", 0L),
@@ -670,11 +521,7 @@ object WeTypeKernel : BaseHook() {
                 if (liveIdentity.isNotBlank()) {
                     // Keep wetap init/retry off the engine startup executor so
                     // engine login and group sync are not blocked by its 5s latch.
-                    pushExecutor.execute {
-                        if (runtimeActive) {
-                            initPushWithRetry(context, baseDir, liveIdentity)
-                        }
-                    }
+                    cloudRuntime?.initPushWithRetry(liveIdentity)
                 }
                 runCatching {
                     Log.i("WeType engine net -> ${daemon.networkLogin()}")
@@ -698,18 +545,17 @@ object WeTypeKernel : BaseHook() {
                             group.groupId,
                             group.funcSwitch,
                             group.devices.map { it.uin }.toSet(),
-                            onIssue = ::onClipboardIssue,
+                            onIssue = { source, message -> cloudRuntime?.onClipboardIssue(source, message) },
                         )
-                        clearRuntimeIssue("group")
-                        broadcastGroupChanged(
-                            context,
+                        cloudRuntime?.clearIssue("group")
+                        cloudRuntime?.broadcastGroupChanged(
                             group.groupId,
                             group.funcSwitch,
                             group.hotWordVersion,
                         )
                     }.onFailure {
                         Log.w("WeType group sync failed", it)
-                        reportRuntimeIssue("group", "group sync failed", it)
+                        cloudRuntime?.reportIssue("group", "group sync failed", it)
                     }
                 }
             }
@@ -809,7 +655,7 @@ object WeTypeKernel : BaseHook() {
                 before { param ->
                     val list = param.args[0] as? List<*> ?: return@before
                     val controller = param.thisObject ?: return@before
-                    val info = candidateViewHolderInfo(controller.javaClass)
+                    val info = WeTypeCandidateRenderer.candidateViewHolderInfo(controller.javaClass)
                     val holder = runCatching { info.first.firstOrNull()?.get(controller) }
                         .getOrNull() as? android.view.View
                     candidateTopHolder = holder
@@ -961,9 +807,9 @@ object WeTypeKernel : BaseHook() {
                     val currentRefs = refs
                     if (candidate != null && currentRefs != null &&
                         XSharedPreferences.getBoolean(key, true) && isChineseInput() &&
-                        description(currentRefs, candidate) == KERNEL_MARKER
+                        WeTypeCandidateRenderer.description(currentRefs, candidate) == KERNEL_MARKER
                     ) {
-                        val word = text(currentRefs, candidate)
+                        val word = WeTypeCandidateRenderer.text(currentRefs, candidate)
                         if (!word.isNullOrEmpty()) {
                             handleCandidateRemoved(word)
                         }
@@ -1074,13 +920,13 @@ object WeTypeKernel : BaseHook() {
                 val candidate = param.args[0] ?: return@before
                 val commit = param.args[1] as? Boolean ?: false
                 if (!commit) return@before
-                val marker = description(refs, candidate) ?: return@before
+                val marker = WeTypeCandidateRenderer.description(refs, candidate) ?: return@before
                 if (marker == READING_MARKER) {
                     if (handleReadingCandidate(candidate)) param.result = true
                     return@before
                 }
                 if (marker != KERNEL_MARKER && marker != SEQ_MARKER) return@before
-                val word = text(refs, candidate) ?: return@before
+                val word = WeTypeCandidateRenderer.text(refs, candidate) ?: return@before
                 val reading = lastReading.orEmpty()
                 val index = if (marker == SEQ_MARKER) {
                     associationIndices[word]
@@ -1953,7 +1799,7 @@ object WeTypeKernel : BaseHook() {
         val refs = refs ?: return
         val list = batch?.syllables?.mapNotNull { syllable ->
             runCatching {
-                createCandidate(refs, syllable, READING_MARKER, withSecondary = true)
+                WeTypeCandidateRenderer.createCandidate(refs, syllable, READING_MARKER, withSecondary = true)
             }.getOrNull()
         } ?: emptyList()
         runCatching { method.invoke(consumer, list) }
@@ -2034,7 +1880,7 @@ object WeTypeKernel : BaseHook() {
     private fun handleReadingCandidate(candidate: Any): Boolean {
         val refs = refs ?: return false
         if (shellBuffer.isEmpty()) return false
-        if (description(refs, candidate) != READING_MARKER) return false
+        if (WeTypeCandidateRenderer.description(refs, candidate) != READING_MARKER) return false
         val syllable = runCatching {
             refs.fieldCandidateSecondary.get(candidate) as? CharSequence
         }.getOrNull()?.toString() ?: return false
@@ -2894,7 +2740,7 @@ object WeTypeKernel : BaseHook() {
             val word = batch.words[i].trim()
             if (word.isEmpty() || !seen.add(word)) continue
             val candidate = runCatching {
-                createCandidate(refs, word, SEQ_MARKER)
+                WeTypeCandidateRenderer.createCandidate(refs, word, SEQ_MARKER)
             }.getOrNull() ?: continue
             indexMap[word] = batch.indices[i]
             built.add(candidate)
@@ -2980,50 +2826,11 @@ object WeTypeKernel : BaseHook() {
         refs: GboardRefs,
         batch: EngineBatch,
     ): List<Any>? {
-        if (batch.words.isEmpty()) return null
-        val result = ArrayList<Any>()
-        val seen = HashSet<String>()
-        val indexMap = LinkedHashMap<String, Int>()
-        val coverMap = LinkedHashMap<String, Int>()
-        for (i in batch.words.indices) {
-            val word = batch.words[i].trim()
-            if (word.isEmpty() || !seen.add(word)) continue
-            val candidate = runCatching {
-                createCandidate(refs, word, KERNEL_MARKER)
-            }.getOrNull() ?: continue
-            indexMap[word] = batch.indices[i]
-            coverMap[word] = batch.covers.getOrNull(i) ?: 0
-            result.add(candidate)
-        }
-        if (result.isEmpty()) return null
-        selectIndices = indexMap
-        selectCovers = coverMap
-        return result
+        val result = WeTypeCandidateRenderer.buildList(refs, batch) ?: return null
+        selectIndices = result.selectIndices
+        selectCovers = result.selectCovers
+        return result.candidates
     }
-
-    private fun createCandidate(
-        refs: GboardRefs,
-        word: String,
-        marker: String,
-        withSecondary: Boolean = false,
-    ): Any {
-        val builder = refs.classCandidateBuilder.getDeclaredConstructor().newInstance()
-        refs.fieldBuilderText.set(builder, word)
-        if (withSecondary) refs.fieldBuilderSecondary.set(builder, word)
-        refs.fieldBuilderType.set(builder, refs.fieldTypeRecommendation)
-        refs.fieldBuilderData.set(builder, -1)
-        refs.fieldBuilderDescription.set(builder, marker)
-        if (marker == KERNEL_MARKER) {
-            refs.fieldBuilderRemovable.setBoolean(builder, true)
-        }
-        return refs.methodBuildCandidate.invoke(builder)
-            ?: error("buildCandidate returned null")
-    }
-
-    private fun description(refs: GboardRefs, candidate: Any): String? =
-        runCatching {
-            refs.fieldCandidateDescription.get(candidate) as? String
-        }.getOrNull()
 
     /** Clears IME-side state only; the engine session is reset lazily by fetch(). */
     private fun clearLocalState() {
@@ -3039,63 +2846,6 @@ object WeTypeKernel : BaseHook() {
 
     private fun normalize(value: String): String =
         value.lowercase().filter { it in 'a'..'z' }
-
-    private fun text(refs: GboardRefs, candidate: Any): String? {
-        (refs.fieldCandidateText.get(candidate) as? CharSequence)?.toString()?.let { return it }
-        return (refs.fieldCandidateSecondary.get(candidate) as? CharSequence)?.toString()
-    }
-
-    private val candidateViewHolderCache =
-        java.util.concurrent.ConcurrentHashMap<Class<*>, Pair<List<Field>, java.lang.reflect.Method?>>()
-
-    /**
-     * Structural replacement for DualCandidatesViewController's candidate
-     * holders and `annp.l()` reset method:
-     * - holder fields: all non-static interface-typed fields whose interface
-     *   exposes `List j(List)` — the fixed top-candidates strip (`anmw`) and
-     *   the pageable more-candidates holder (`afjo`);
-     * - reset method: unique no-arg void method declared on a superinterface
-     *   (annp.l()), not on the holder interface itself (anmw.H()).
-     */
-    private fun candidateViewHolderInfo(controller: Class<*>): Pair<List<Field>, java.lang.reflect.Method?> =
-        candidateViewHolderCache.getOrPut(controller) {
-            // The concrete controller is a version-specific subclass (e.g.
-            // LatinDualCandidatesViewController extends DualCandidatesViewController),
-            // so locate the holder fields across the whole superclass chain.
-            val holderFields = ArrayList<Field>()
-            var cls: Class<*>? = controller
-            while (cls != null) {
-                for (f in cls.declaredFields) {
-                    if (java.lang.reflect.Modifier.isStatic(f.modifiers) || !f.type.isInterface) continue
-                    if (f.type.methods.any {
-                            it.parameterCount == 1 && it.parameterTypes[0] == List::class.java &&
-                                it.returnType == List::class.java
-                        }
-                    ) {
-                        f.isAccessible = true
-                        holderFields.add(f)
-                    }
-                }
-                cls = cls.superclass
-            }
-            val reset = holderFields.firstOrNull()?.let { f ->
-                val seen = HashSet<Class<*>>()
-                val queue = ArrayDeque<Class<*>>()
-                queue.addAll(f.type.interfaces)
-                var found: java.lang.reflect.Method? = null
-                while (queue.isNotEmpty() && found == null) {
-                    val iface = queue.removeFirst()
-                    if (!seen.add(iface)) continue
-                    found = iface.declaredMethods.firstOrNull {
-                        it.parameterCount == 0 && it.returnType == Void.TYPE
-                    }
-                    if (found == null) queue.addAll(iface.interfaces)
-                }
-                found?.apply { isAccessible = true }
-            }
-            holderFields to reset
-        }
-
 
     private fun hotWordJson(word: EngineDaemon.HotWord): JSONObject = JSONObject()
         .put("id", word.id)

@@ -27,6 +27,8 @@
 #include <poll.h>
 #include <stddef.h>
 #include "jni.h"
+#include "candidate_queue.h"
+#include "line_protocol.h"
 
 #define ENV_SLOTS 300
 
@@ -638,10 +640,6 @@ extern int gwt_has_glyph(const char *text);
 static pthread_mutex_t g_cand_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cand_cv = PTHREAD_COND_INITIALIZER;
 static unsigned long g_cand_callback_count = 0;
-/* 候选事件队列：引擎异步搜索，一次 B 可能先收到旧输入的候选。每个事件带上
- * 同批 PendingInput.match 拼出的输入串，daemon 只回复与已发送按键一致的那个。 */
-#define CAND_QUEUE 32
-typedef struct { long it, sid; uint32_t version; int type; int known; char input[256]; char internal[512]; } CandEvent;
 static long g_active_sid;
 static uint32_t g_native_version;
 static void *g_native_dci, *g_env;
@@ -660,22 +658,10 @@ static void release_event(long it) {
 static CandEvent g_cand_q[CAND_QUEUE];
 static int g_cand_qn = 0;
 
-/* 候选事件入队（调用方持有 g_cand_mu）；队列满时丢弃最旧事件并返回其 iterator。 */
-static long cand_queue_push_locked(const CandEvent *ev) {
-    long dropped = 0;
-    if (g_cand_qn == CAND_QUEUE) {
-        dropped = g_cand_q[0].it;
-        memmove(g_cand_q, g_cand_q + 1, sizeof g_cand_q[0] * (CAND_QUEUE - 1));
-        g_cand_qn--;
-    }
-    g_cand_q[g_cand_qn++] = *ev;
-    return dropped;
-}
-
 /* 线程安全入队；丢弃的 iterator 在锁外归还引擎。 */
 static long cand_queue_push(const CandEvent *ev) {
     pthread_mutex_lock(&g_cand_mu);
-    long dropped = cand_queue_push_locked(ev);
+    long dropped = cand_queue_push_locked(g_cand_q, &g_cand_qn, ev);
     pthread_mutex_unlock(&g_cand_mu);
     if (dropped) release_event(dropped);
     return dropped;
@@ -755,7 +741,7 @@ static long probe_listener(long a0, long a1, long a2, long a3) {
             snprintf(ev.input, sizeof ev.input, "%s", g_pend_input);
             snprintf(ev.internal, sizeof ev.internal, "%s", g_pend_internal);
             /* daemon 长时间未取：丢最旧并归还 iterator */
-            dropped = cand_queue_push_locked(&ev);
+            dropped = cand_queue_push_locked(g_cand_q, &g_cand_qn, &ev);
             notify = 1;
             notify_known = known;
             snprintf(notify_input, sizeof notify_input, "%s", g_pend_input);
@@ -2522,9 +2508,7 @@ static void daemon_free_it(void *sym_dci, long it) {
 static void daemon_drop_events(void *sym_dci) {
     CandEvent evs[CAND_QUEUE];
     pthread_mutex_lock(&g_cand_mu);
-    int n = g_cand_qn;
-    memcpy(evs, g_cand_q, sizeof evs[0] * n);
-    g_cand_qn = 0;
+    int n = cand_queue_take_all_locked(g_cand_q, &g_cand_qn, evs, CAND_QUEUE);
     pthread_mutex_unlock(&g_cand_mu);
     for (int i = 0; i < n; i++) daemon_free_it(sym_dci, evs[i].it);
     if (n) fprintf(stderr, "[daemon] dropped %d late candidate events\n", n);
@@ -2758,9 +2742,7 @@ static long daemon_wait_cand(const char *expected, int timeout_ms,
     for (;;) {
         if (g_cand_qn) {
             CandEvent evs[CAND_QUEUE];
-            int n = g_cand_qn;
-            memcpy(evs, g_cand_q, sizeof evs[0] * n);
-            g_cand_qn = 0;
+            int n = cand_queue_take_all_locked(g_cand_q, &g_cand_qn, evs, CAND_QUEUE);
             pthread_mutex_unlock(&g_cand_mu);
             for (int i = 0; i < n; i++) {
                 if(evs[i].sid!=g_active_sid){daemon_free_it(sym_dci,evs[i].it);continue;}
@@ -2806,9 +2788,7 @@ static long daemon_wait_first(int timeout_ms, void *sym_dci, int *found) {
     for (;;) {
         if (g_cand_qn) {
             CandEvent evs[CAND_QUEUE];
-            int n = g_cand_qn;
-            memcpy(evs, g_cand_q, sizeof evs[0] * n);
-            g_cand_qn = 0;
+            int n = cand_queue_take_all_locked(g_cand_q, &g_cand_qn, evs, CAND_QUEUE);
             pthread_mutex_unlock(&g_cand_mu);
             long chosen = 0;
             for (int i = 0; i < n; i++) {
@@ -2863,9 +2843,7 @@ static void resync_sent(char *sent, size_t *sent_n, int *sent_known,
 static long daemon_take_queued(const char *want, int mode, void *sym_dci) {
     CandEvent evs[CAND_QUEUE];
     pthread_mutex_lock(&g_cand_mu);
-    int n = g_cand_qn;
-    memcpy(evs, g_cand_q, sizeof evs[0] * n);
-    g_cand_qn = 0;
+    int n = cand_queue_take_all_locked(g_cand_q, &g_cand_qn, evs, CAND_QUEUE);
     pthread_mutex_unlock(&g_cand_mu);
     long chosen = 0;
     for (int i = 0; i < n; i++) {
@@ -2908,20 +2886,6 @@ static long daemon_new_session(void *sym_cs) {
 }
 
 /* 回复候选行。spans 模式下每项为 "@C<覆盖字母数>:<文本>"，供前端部分选词。 */
-static void proto_buf_append(char **buf, size_t *len, size_t *cap, const char *s, size_t n) {
-    if (*len + n + 1 > *cap) {
-        size_t nc = *cap ? *cap : 4096;
-        while (nc < *len + n + 1) nc *= 2;
-        char *nb = realloc(*buf, nc);
-        if (!nb) return;
-        *buf = nb;
-        *cap = nc;
-    }
-    memcpy(*buf + *len, s, n);
-    *len += n;
-    (*buf)[*len] = 0;
-}
-
 static void daemon_reply_cands(int got, int spans) {
     if (got > 0) {
         fprintf(stderr, "[daemon] response=CAND count=%d iterator=%#lx\n", g_ct_n, g_cur_it);

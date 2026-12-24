@@ -31,11 +31,11 @@
 
 ## Phase 3：拆巨型文件与兼容层
 
-- [ ] **拆 `WeTypeKernel`**：按输入适配、候选渲染、生命周期、广播桥、推送/设备组拆文件，保留 Gboard 适配边界。
-- [ ] **拆 `ClipboardSync`**：拆成状态机、媒体传输/加解密、MediaStore 存储三块。
-- [ ] **拆 `WeChatPairing`**：拆 codec/transport/identity/API；协议常量单一真源。
-- [ ] **拆 `jinterop.c`**：按 JNI 表、候选队列、命令协议、网络/COS 桥拆 C 文件，定义稳定内部接口。
-- [ ] **Gboard 兼容层**：增加版本能力检测/兼容矩阵和升级 checklist；失败时明确禁用内核并提示，而非只记日志。
+- [ ] **拆 `WeTypeKernel`**：已拆出 `WeTypeCloudRuntime`（生命周期/广播桥/推送/设备组/运行诊断）与 `WeTypeCandidateRenderer`（候选对象构建/反射检查）；输入适配与组合状态机仍在 `WeTypeKernel`。
+- [x] **拆 `ClipboardSync`**：状态决策在 `ClipboardPolicy`/`MediaTaskGate`，媒体传输/加解密在 `ClipboardMedia`，MediaStore 存储在 `ClipboardImageStore`；`ClipboardSync` 只保留同步编排与剪贴板应用。
+- [ ] **拆 `WeChatPairing`**：已完成 codec/transport/identity model 拆分（`WeChatCodec`/`WeChatTransport`/`WeChatIdentity`，协议常量统一在 `WeTypeProtocol`）；API/pairing 方法仍在 `WeChatPairing`。
+- [ ] **拆 `jinterop.c`**：已拆出 `candidate_queue.h`/`line_protocol.h`，网络/COS 桥在 `jni_bridge.c`/`cos_download.h`；JNI 表与命令协议主体仍在 `jinterop.c`。
+- [x] **Gboard 兼容层**：新增 `GboardCompatibility` 版本检测/兼容矩阵（已验证 18.8.4），不兼容版本写入 `runtime-status.json` 并在首页/同步状态页显示原因、直接禁用内核；新增 `docs/GBOARD_COMPATIBILITY.md` 升级检查清单与单测。
 
 ## Phase 4：构建、发布与文档
 

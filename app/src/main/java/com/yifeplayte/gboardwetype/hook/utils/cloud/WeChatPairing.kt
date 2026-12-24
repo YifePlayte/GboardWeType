@@ -4,16 +4,9 @@ import com.yifeplayte.gboardwetype.App
 import com.yifeplayte.gboardwetype.R
 import com.yifeplayte.gboardwetype.engine.WeTypeProtocol
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.Locale
 import java.util.UUID
-import javax.crypto.Cipher
-import javax.crypto.spec.SecretKeySpec
 
 /**
  * Creates a new WeChat IME device identity and joins it to an official client
@@ -26,10 +19,6 @@ import javax.crypto.spec.SecretKeySpec
 object WeChatPairing {
     const val PREF_KEY = "wechat_identity"
     const val PROTOCOL = WeTypeProtocol.PROTOCOL
-    private const val HOST = "https://wetype.weixin.qq.com"
-    private const val SALT = "aI0wC6qT1nB3nN5r"
-    private const val BOOTSTRAP_KEY = "G7E1C8B0D7D7E4L3J2U9D6W0B2M8Q6O5"
-    private const val TIMEOUT_MILLIS = 5000
     private const val POLL_INTERVAL_MILLIS = 1500L
     private const val POLL_ATTEMPTS = 40
 
@@ -180,7 +169,7 @@ object WeChatPairing {
         val offset = syncTimestamp()
         val stamp = System.currentTimeMillis() + offset
 
-        val request = encodeGetGroupInfoRequest(uin)
+        val request = WeChatCodec.encodeGetGroupInfoRequest(uin)
         val response = api(
             uin = uin,
             key = sharedKey,
@@ -190,38 +179,38 @@ object WeChatPairing {
             stamp = stamp,
             task = 1,
         )
-        val fields = fields(response)
+        val fields = WeChatCodec.fields(response)
         // The official client never checks GetGroupInfoRsp.err_code: it parses
         // `group` and treats a missing group / groupId == 0 as "not in a group"
         // (jadx group/c.java onTaskEnd -> j4(empty GroupInfo)). The server
         // currently returns err_code=10020 with no group after this device is
         // removed from its group, which must take the same not-in-group path
         // instead of surfacing as a load failure.
-        val remarkName = stringField(fields, 3)
-        val groupBytes = one(fields, 1)
+        val remarkName = WeChatCodec.stringField(fields, 3)
+        val groupBytes = WeChatCodec.one(fields, 1)
             ?: return GroupInfo(0, 0, 0, emptyList(), remarkName)
-        val group = fields(groupBytes)
-        val groupId = longField(group, 1) ?: 0L
+        val group = WeChatCodec.fields(groupBytes)
+        val groupId = WeChatCodec.longField(group, 1) ?: 0L
         if (groupId == 0L) return GroupInfo(0, 0, 0, emptyList(), remarkName)
-        val hotWords = one(group, 4)?.let { fields(it) }
+        val hotWords = WeChatCodec.one(group, 4)?.let { WeChatCodec.fields(it) }
         val devices = group[2].orEmpty().mapNotNull { bytes ->
-            val bound = fields(bytes)
-            val deviceUin = longField(bound, 1)
-            val info = one(bound, 2)?.let { fields(it) } ?: return@mapNotNull null
+            val bound = WeChatCodec.fields(bytes)
+            val deviceUin = WeChatCodec.longField(bound, 1)
+            val info = WeChatCodec.one(bound, 2)?.let { WeChatCodec.fields(it) } ?: return@mapNotNull null
             Device(
                 uin = deviceUin,
-                name = stringField(info, 1),
-                platform = intField(info, 2),
-                bindTime = longField(info, 3),
-                clientVersion = stringField(info, 4),
-                supportFileTransfer = intField(info, 5) != 0,
-                originName = stringField(info, 6),
+                name = WeChatCodec.stringField(info, 1),
+                platform = WeChatCodec.intField(info, 2),
+                bindTime = WeChatCodec.longField(info, 3),
+                clientVersion = WeChatCodec.stringField(info, 4),
+                supportFileTransfer = WeChatCodec.intField(info, 5) != 0,
+                originName = WeChatCodec.stringField(info, 6),
             )
         }
         return GroupInfo(
             groupId = groupId,
-            funcSwitch = longField(group, 5) ?: 0L,
-            hotWordVersion = hotWords?.let { longField(it, 1) } ?: 0L,
+            funcSwitch = WeChatCodec.longField(group, 5) ?: 0L,
+            hotWordVersion = hotWords?.let { WeChatCodec.longField(it, 1) } ?: 0L,
             devices = devices,
             remarkName = remarkName,
         )
@@ -239,7 +228,7 @@ object WeChatPairing {
         currentVersion: Long,
     ): ClipboardState {
         val identity = identity(identityJson, deviceName)
-        val request = encodeClipboardStateRequest(identity.uin, currentVersion)
+        val request = WeChatCodec.encodeClipboardStateRequest(identity.uin, currentVersion)
         val response = api(
             uin = identity.uin,
             key = identity.sharedKey,
@@ -249,17 +238,17 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val responseFields = fields(response)
-        val groupBytes = one(responseFields, 1)
+        val responseFields = WeChatCodec.fields(response)
+        val groupBytes = WeChatCodec.one(responseFields, 1)
             ?: return ClipboardState(0L, 0L)
-        val group = fields(groupBytes)
+        val group = WeChatCodec.fields(groupBytes)
         val members = group[2].orEmpty().mapNotNull { raw ->
-            longField(fields(raw), 1)?.takeIf { it != 0L }
+            WeChatCodec.longField(WeChatCodec.fields(raw), 1)?.takeIf { it != 0L }
         }.toSet()
         return ClipboardState(
-            groupId = longField(group, 1) ?: 0L,
-            funcSwitch = longField(group, 5) ?: 0L,
-            message = one(group, 3)?.let(::parseClipboardMessage),
+            groupId = WeChatCodec.longField(group, 1) ?: 0L,
+            funcSwitch = WeChatCodec.longField(group, 5) ?: 0L,
+            message = WeChatCodec.one(group, 3)?.let(::parseClipboardMessage),
             members = members,
         )
     }
@@ -288,11 +277,11 @@ object WeChatPairing {
         groupId: Long,
         type: Int,
         binaryData: ByteArray,
-        traceId: String = randomHex(8),
+        traceId: String = WeChatCodec.randomHex(8),
     ): Long {
         require(groupId != 0L) { text(R.string.wechat_error_empty_group, "Device group is empty") }
         val identity = identity(identityJson, deviceName)
-        val request = encodeSendClipboardMessageRequest(
+        val request = WeChatCodec.encodeSendClipboardMessageRequest(
             uin = identity.uin,
             groupId = groupId,
             type = type,
@@ -308,10 +297,10 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val fields = fields(response)
-        val err = intField(fields, 1)
+        val fields = WeChatCodec.fields(response)
+        val err = WeChatCodec.intField(fields, 1)
         if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_clipboard_send, "Failed to send clipboard")))
-        return longField(fields, 2)
+        return WeChatCodec.longField(fields, 2)
     }
 
     /**
@@ -329,10 +318,10 @@ object WeChatPairing {
         val extString = JSONObject()
             .put("log_fully_custom_path", "${System.currentTimeMillis()}.$ext")
             .toString()
-        val request = concat(
-            number(1, CLIPBOARD_UPLOAD_BIZ),
-            blob(2, extString.toByteArray(Charsets.UTF_8)),
-            number(3, CLIPBOARD_UPLOAD_METHOD),
+        val request = WeChatCodec.concat(
+            WeChatCodec.number(1, CLIPBOARD_UPLOAD_BIZ),
+            WeChatCodec.blob(2, extString.toByteArray(Charsets.UTF_8)),
+            WeChatCodec.number(3, CLIPBOARD_UPLOAD_METHOD),
         )
         val response = api(
             uin = identity.uin,
@@ -343,14 +332,14 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val fields = fields(response)
+        val fields = WeChatCodec.fields(response)
         val upload = ClipUpload(
-            bucket = stringField(fields, 1),
-            key = stringField(fields, 2),
-            region = stringField(fields, 3),
-            downloadUrl = stringField(fields, 4),
-            uploadUrl = stringField(fields, 5),
-            fileSizeLimitKB = longField(fields, 6),
+            bucket = WeChatCodec.stringField(fields, 1),
+            key = WeChatCodec.stringField(fields, 2),
+            region = WeChatCodec.stringField(fields, 3),
+            downloadUrl = WeChatCodec.stringField(fields, 4),
+            uploadUrl = WeChatCodec.stringField(fields, 5),
+            fileSizeLimitKB = WeChatCodec.longField(fields, 6),
         )
         if (upload.uploadUrl.isBlank() || upload.downloadUrl.isBlank()) {
             throw IOException(
@@ -361,35 +350,35 @@ object WeChatPairing {
     }
 
     private fun parseClipboardMessage(bytes: ByteArray): ClipboardMessage {
-        val fields = fields(bytes)
+        val fields = WeChatCodec.fields(bytes)
         return ClipboardMessage(
-            version = longField(fields, 1) ?: 0L,
-            type = intField(fields, 2),
-            data = stringField(fields, 3),
-            binaryData = one(fields, 6) ?: ByteArray(0),
-            extraInfo = one(fields, 8) ?: ByteArray(0),
-            fromUin = longField(fields, 7) ?: 0L,
-            expireAt = longField(fields, 4) ?: 0L,
-            expiration = longField(fields, 5) ?: 0L,
-            traceId = stringField(fields, 9),
+            version = WeChatCodec.longField(fields, 1) ?: 0L,
+            type = WeChatCodec.intField(fields, 2),
+            data = WeChatCodec.stringField(fields, 3),
+            binaryData = WeChatCodec.one(fields, 6) ?: ByteArray(0),
+            extraInfo = WeChatCodec.one(fields, 8) ?: ByteArray(0),
+            fromUin = WeChatCodec.longField(fields, 7) ?: 0L,
+            expireAt = WeChatCodec.longField(fields, 4) ?: 0L,
+            expiration = WeChatCodec.longField(fields, 5) ?: 0L,
+            traceId = WeChatCodec.stringField(fields, 9),
         )
     }
 
     /** Parses the `PushClipboardMsg` payload (eventType 4): field 1 group, field 2 ClipboardMsg. */
     fun parsePushClipboard(bytes: ByteArray): PushClipboard? = runCatching {
-        val fields = fields(bytes)
-        val message = one(fields, 2)?.let(::parseClipboardMessage) ?: return@runCatching null
-        PushClipboard(groupId = longField(fields, 1) ?: 0L, message = message)
+        val fields = WeChatCodec.fields(bytes)
+        val message = WeChatCodec.one(fields, 2)?.let(::parseClipboardMessage) ?: return@runCatching null
+        PushClipboard(groupId = WeChatCodec.longField(fields, 1) ?: 0L, message = message)
     }.getOrNull()
 
     /** Parses the `PushGroupFuncSwitch` payload (eventType 9). */
     fun parsePushGroupFuncSwitch(bytes: ByteArray): PushGroupFuncSwitch? = runCatching {
-        val fields = fields(bytes)
-        val groupId = longField(fields, 1)
+        val fields = WeChatCodec.fields(bytes)
+        val groupId = WeChatCodec.longField(fields, 1)
         if (groupId <= 0L) return@runCatching null
         PushGroupFuncSwitch(
             groupId = groupId,
-            funcSwitch = longField(fields, 2),
+            funcSwitch = WeChatCodec.longField(fields, 2),
         )
     }.getOrNull()
 
@@ -405,11 +394,11 @@ object WeChatPairing {
     ) {
         require(groupId != 0L) { text(R.string.wechat_error_empty_group, "Device group is empty") }
         val identity = identity(identityJson, deviceName)
-        val request = concat(
-            number(1, identity.uin),
-            number(2, 1),
-            number(3, groupId),
-            number(4, funcSwitch),
+        val request = WeChatCodec.concat(
+            WeChatCodec.number(1, identity.uin),
+            WeChatCodec.number(2, 1),
+            WeChatCodec.number(3, groupId),
+            WeChatCodec.number(4, funcSwitch),
         )
         val response = api(
             uin = identity.uin,
@@ -420,7 +409,7 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val err = intField(fields(response), 1)
+        val err = WeChatCodec.intField(WeChatCodec.fields(response), 1)
         if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_update_switch, "Failed to update sync switch")))
     }
 
@@ -440,11 +429,11 @@ object WeChatPairing {
             text(R.string.wechat_error_device_name_too_long, "Device name is too long")
         }
         val identity = identity(identityJson, deviceName)
-        val remarkEntry = concat(
-            number(1, targetUin),
-            blob(2, name.toByteArray(Charsets.UTF_8)),
+        val remarkEntry = WeChatCodec.concat(
+            WeChatCodec.number(1, targetUin),
+            WeChatCodec.blob(2, name.toByteArray(Charsets.UTF_8)),
         )
-        val request = blob(3, remarkEntry)
+        val request = WeChatCodec.blob(3, remarkEntry)
         val response = api(
             uin = identity.uin,
             key = identity.sharedKey,
@@ -454,8 +443,8 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val fields = fields(response)
-        val err = intField(fields, 1)
+        val fields = WeChatCodec.fields(response)
+        val err = WeChatCodec.intField(fields, 1)
         if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_rename_device, "Failed to rename device")))
     }
 
@@ -470,10 +459,10 @@ object WeChatPairing {
         require(targetUin != identity.uin) {
             text(R.string.wechat_error_cannot_unbind_self, "Cannot unlink this device")
         }
-        val request = concat(
-            number(1, identity.uin),
-            number(2, 1),
-            number(3, targetUin),
+        val request = WeChatCodec.concat(
+            WeChatCodec.number(1, identity.uin),
+            WeChatCodec.number(2, 1),
+            WeChatCodec.number(3, targetUin),
         )
         api(
             uin = identity.uin,
@@ -489,10 +478,10 @@ object WeChatPairing {
     /** `GetMatchCode` (4814/30): mint a six-digit code other devices can enter. */
     fun createMatchCode(identityJson: String, deviceName: String): MatchCode {
         val identity = identity(identityJson, deviceName)
-        val request = concat(
-            number(1, identity.uin),
-            number(2, 1),
-            blob(3, concat(blob(1, deviceName.toByteArray()), number(2, 1))),
+        val request = WeChatCodec.concat(
+            WeChatCodec.number(1, identity.uin),
+            WeChatCodec.number(2, 1),
+            WeChatCodec.blob(3, WeChatCodec.concat(WeChatCodec.blob(1, deviceName.toByteArray()), WeChatCodec.number(2, 1))),
         )
         val response = api(
             uin = identity.uin,
@@ -503,11 +492,11 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val fields = fields(response)
+        val fields = WeChatCodec.fields(response)
         // 10001/10002 mean "code busy", keep the error code for the caller.
-        val err = intField(fields, 1)
+        val err = WeChatCodec.intField(fields, 1)
         require(err == 0) { mapError(err, text(R.string.wechat_error_create_match_code, "Failed to create match code")) }
-        val code = stringField(fields, 2)
+        val code = WeChatCodec.stringField(fields, 2)
         require(code.isNotBlank()) {
             text(
                 R.string.wechat_error_create_match_code_empty,
@@ -516,18 +505,18 @@ object WeChatPairing {
         }
         return MatchCode(
             code = code,
-            expireAt = longField(fields, 3),
-            expiration = longField(fields, 4),
+            expireAt = WeChatCodec.longField(fields, 3),
+            expiration = WeChatCodec.longField(fields, 4),
         )
     }
 
     /** `GetMatchCodeStatus` (4814/40): whether another device is trying to join. */
     fun matchCodeStatus(identityJson: String, deviceName: String, selfCode: String): MatchCodeStatus {
         val identity = identity(identityJson, deviceName)
-        val request = concat(
-            number(1, identity.uin),
-            number(2, 1),
-            blob(3, selfCode.toByteArray()),
+        val request = WeChatCodec.concat(
+            WeChatCodec.number(1, identity.uin),
+            WeChatCodec.number(2, 1),
+            WeChatCodec.blob(3, selfCode.toByteArray()),
         )
         val response = api(
             uin = identity.uin,
@@ -538,12 +527,12 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val fields = fields(response)
+        val fields = WeChatCodec.fields(response)
         return MatchCodeStatus(
-            status = intField(fields, 1),
-            bindId = stringField(fields, 2),
-            peerName = one(fields, 4)?.let { fields(it) }?.let { stringField(it, 1) }.orEmpty(),
-            showReconfirm = intField(fields, 3) != 0,
+            status = WeChatCodec.intField(fields, 1),
+            bindId = WeChatCodec.stringField(fields, 2),
+            peerName = WeChatCodec.one(fields, 4)?.let { WeChatCodec.fields(it) }?.let { WeChatCodec.stringField(it, 1) }.orEmpty(),
+            showReconfirm = WeChatCodec.intField(fields, 3) != 0,
         )
     }
 
@@ -553,10 +542,10 @@ object WeChatPairing {
      */
     fun realBind(identityJson: String, deviceName: String, bindId: String): Long {
         val identity = identity(identityJson, deviceName)
-        val request = concat(
-            number(1, identity.uin),
-            number(2, 1),
-            blob(3, bindId.toByteArray()),
+        val request = WeChatCodec.concat(
+            WeChatCodec.number(1, identity.uin),
+            WeChatCodec.number(2, 1),
+            WeChatCodec.blob(3, bindId.toByteArray()),
         )
         val response = api(
             uin = identity.uin,
@@ -567,20 +556,20 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val fields = fields(response)
-        val err = intField(fields, 1)
+        val fields = WeChatCodec.fields(response)
+        val err = WeChatCodec.intField(fields, 1)
         require(err == 0) { mapError(err, text(R.string.wechat_error_confirm_link, "Failed to confirm link")) }
-        return longField(fields, 2)
+        return WeChatCodec.longField(fields, 2)
     }
 
     /** `ReleaseMatchCodeOrBind` (4814/33): drop a generated code or pending bind. */
     fun releaseMatchCode(identityJson: String, deviceName: String, selfCode: String, bindId: String) {
         val identity = identity(identityJson, deviceName)
-        val request = concat(
-            number(1, identity.uin),
-            number(2, 1),
-            blob(3, selfCode.toByteArray()),
-            blob(4, bindId.toByteArray()),
+        val request = WeChatCodec.concat(
+            WeChatCodec.number(1, identity.uin),
+            WeChatCodec.number(2, 1),
+            WeChatCodec.blob(3, selfCode.toByteArray()),
+            WeChatCodec.blob(4, bindId.toByteArray()),
         )
         runCatching {
             api(
@@ -607,18 +596,18 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val fields = fields(response)
-        val err = intField(fields, 1)
+        val fields = WeChatCodec.fields(response)
+        val err = WeChatCodec.intField(fields, 1)
         if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_fetch_words, "Failed to fetch personal dictionary")))
         fun parse(list: List<ByteArray>?, source: UserWordSource): List<UserWord> =
             list.orEmpty().mapNotNull { bytes ->
-                val entry = fields(bytes)
-                val word = stringField(entry, 1).trim()
+                val entry = WeChatCodec.fields(bytes)
+                val word = WeChatCodec.stringField(entry, 1).trim()
                 if (word.isEmpty()) return@mapNotNull null
                 UserWord(
                     word = word,
-                    freq = intField(entry, 3),
-                    firstAddTs = longField(entry, 7),
+                    freq = WeChatCodec.intField(entry, 3),
+                    firstAddTs = WeChatCodec.longField(entry, 7),
                     source = source,
                 )
             }
@@ -627,7 +616,7 @@ object WeChatPairing {
             parse(fields[3], UserWordSource.AUTO))
             .filter { seen.add(it.word) }
             .sortedByDescending { wordTime(it.firstAddTs) }
-        val capacity = intField(fields, 4).takeIf { it > 0 } ?: DEFAULT_USER_WORD_CAPACITY
+        val capacity = WeChatCodec.intField(fields, 4).takeIf { it > 0 } ?: DEFAULT_USER_WORD_CAPACITY
         return UserWords(words = words, capacity = capacity)
     }
 
@@ -636,7 +625,7 @@ object WeChatPairing {
         val value = word.trim()
         require(value.isNotEmpty()) { text(R.string.wechat_error_word_empty, "Word cannot be empty") }
         val identity = identity(identityJson, deviceName)
-        val request = blob(1, value.toByteArray(Charsets.UTF_8))
+        val request = WeChatCodec.blob(1, value.toByteArray(Charsets.UTF_8))
         val response = api(
             uin = identity.uin,
             key = identity.sharedKey,
@@ -646,7 +635,7 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val err = intField(fields(response), 1)
+        val err = WeChatCodec.intField(WeChatCodec.fields(response), 1)
         if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_add_word, "Failed to add word")))
     }
 
@@ -655,7 +644,7 @@ object WeChatPairing {
         val value = word.trim()
         require(value.isNotEmpty()) { text(R.string.wechat_error_word_empty, "Word cannot be empty") }
         val identity = identity(identityJson, deviceName)
-        val request = blob(1, value.toByteArray(Charsets.UTF_8))
+        val request = WeChatCodec.blob(1, value.toByteArray(Charsets.UTF_8))
         val response = api(
             uin = identity.uin,
             key = identity.sharedKey,
@@ -665,7 +654,7 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val err = intField(fields(response), 1)
+        val err = WeChatCodec.intField(WeChatCodec.fields(response), 1)
         if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_delete_word, "Failed to delete word")))
     }
 
@@ -682,9 +671,9 @@ object WeChatPairing {
             text(R.string.wechat_error_word_empty, "Word cannot be empty")
         }
         val identity = identity(identityJson, deviceName)
-        val request = concat(
-            blob(1, oldValue.toByteArray(Charsets.UTF_8)),
-            blob(2, newValue.toByteArray(Charsets.UTF_8)),
+        val request = WeChatCodec.concat(
+            WeChatCodec.blob(1, oldValue.toByteArray(Charsets.UTF_8)),
+            WeChatCodec.blob(2, newValue.toByteArray(Charsets.UTF_8)),
         )
         val response = api(
             uin = identity.uin,
@@ -695,7 +684,7 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val err = intField(fields(response), 1)
+        val err = WeChatCodec.intField(WeChatCodec.fields(response), 1)
         if (err != 0) throw ApiException(err, mapError(err, text(R.string.wechat_error_update_word, "Failed to update word")))
     }
 
@@ -818,33 +807,34 @@ object WeChatPairing {
         val keyPair = Secp128r1.generateKeyPair()
         val uuid = UUID.randomUUID().toString()
         val prefix = "AND" + deviceInfo.take(17) + uuid.replace("-", "").take(12)
-        val deviceCode = prefix + md5Hex(prefix + SALT)
+        val deviceCode = prefix + WeChatCodec.md5Hex(prefix + WeChatCodec.SALT)
         val firstStamp = syncTimestamp()
         val stamp = { System.currentTimeMillis() + firstStamp }
 
-        val ecdhRequest = concat(
-            blob(1, keyPair.publicKeyHex.toByteArray()),
-            number(3, 1),
-            blob(4, deviceCode.toByteArray()),
-            blob(8, deviceInfo.toByteArray()),
-            blob(9, deviceName.toByteArray()),
+        val ecdhRequest = WeChatCodec.concat(
+            WeChatCodec.blob(1, keyPair.publicKeyHex.toByteArray()),
+            WeChatCodec.number(3, 1),
+            WeChatCodec.blob(4, deviceCode.toByteArray()),
+            WeChatCodec.blob(8, deviceInfo.toByteArray()),
+            WeChatCodec.blob(9, deviceName.toByteArray()),
         )
-        val oauthBody = aes(ecdhRequest, BOOTSTRAP_KEY.toByteArray(), encrypt = true)
-        val oauth = post(
+        val oauthBody = WeChatCodec.aes(ecdhRequest, WeChatCodec.BOOTSTRAP_KEY.toByteArray(), encrypt = true)
+        val oauth = WeChatTransport.post(
             "/oauth_pubkey_v2",
             oauthBody,
-            oauthHeaders(oauthBody, stamp(), 2147483646),
+            WeChatCodec.oauthHeaders(oauthBody, stamp(), 2147483646),
+            errorText = { text(R.string.wechat_error_http, "WeType HTTP %1\$d", it) },
         )
-        val oauthFields = fields(aes(oauth, BOOTSTRAP_KEY.toByteArray(), encrypt = false))
-        require(intField(oauthFields, 1) == 0) {
+        val oauthFields = WeChatCodec.fields(WeChatCodec.aes(oauth, WeChatCodec.BOOTSTRAP_KEY.toByteArray(), encrypt = false))
+        require(WeChatCodec.intField(oauthFields, 1) == 0) {
             text(
                 R.string.wechat_error_register_oauth_failed,
                 "WeType identity registration failed (oauth %1\$d)",
-                intField(oauthFields, 1),
+                WeChatCodec.intField(oauthFields, 1),
             )
         }
-        val serverKey = stringField(oauthFields, 2)
-        val genUinToken = stringField(oauthFields, 4)
+        val serverKey = WeChatCodec.stringField(oauthFields, 2)
+        val genUinToken = WeChatCodec.stringField(oauthFields, 4)
         require(serverKey.isNotBlank() && genUinToken.isNotBlank()) {
             text(
                 R.string.wechat_error_register_response_incomplete,
@@ -853,27 +843,28 @@ object WeChatPairing {
         }
 
         val sharedKey = Secp128r1.deriveSharedKey(keyPair.privatePem, serverKey)
-        val uinRequest = concat(
-            blob(1, deviceCode.toByteArray()),
-            blob(2, serverKey.toByteArray()),
-            blob(4, uuid.toByteArray()),
-            blob(5, ByteArray(0)),
+        val uinRequest = WeChatCodec.concat(
+            WeChatCodec.blob(1, deviceCode.toByteArray()),
+            WeChatCodec.blob(2, serverKey.toByteArray()),
+            WeChatCodec.blob(4, uuid.toByteArray()),
+            WeChatCodec.blob(5, ByteArray(0)),
         )
-        val uinBody = aes(uinRequest, sharedKey, encrypt = true)
-        val uinResponse = post(
+        val uinBody = WeChatCodec.aes(uinRequest, sharedKey, encrypt = true)
+        val uinResponse = WeChatTransport.post(
             "/gen_uin_v2",
             uinBody,
-            genUinHeaders(uinBody, genUinToken, stamp(), 2147483645),
+            WeChatCodec.genUinHeaders(uinBody, genUinToken, stamp(), 2147483645),
+            errorText = { text(R.string.wechat_error_http, "WeType HTTP %1\$d", it) },
         )
-        val uinFields = fields(aes(uinResponse, sharedKey, encrypt = false))
-        require(intField(uinFields, 1) == 0) {
+        val uinFields = WeChatCodec.fields(WeChatCodec.aes(uinResponse, sharedKey, encrypt = false))
+        require(WeChatCodec.intField(uinFields, 1) == 0) {
             text(
                 R.string.wechat_error_register_uin_failed,
                 "WeType identity registration failed (uin %1\$d)",
-                intField(uinFields, 1),
+                WeChatCodec.intField(uinFields, 1),
             )
         }
-        val uin = longField(uinFields, 2)
+        val uin = WeChatCodec.longField(uinFields, 2)
         require(uin != 0L) {
             text(R.string.wechat_error_register_missing_uin, "WeType identity registration returned no UIN")
         }
@@ -882,11 +873,11 @@ object WeChatPairing {
 
     private fun bindMatchCode(identityJson: String, deviceName: String, code: String): BindResult {
         val identity = identity(identityJson, deviceName)
-        val request = concat(
-            number(1, identity.uin),
-            number(2, 1),
-            blob(3, code.toByteArray()),
-            blob(5, concat(blob(1, deviceName.toByteArray()), number(2, 1))),
+        val request = WeChatCodec.concat(
+            WeChatCodec.number(1, identity.uin),
+            WeChatCodec.number(2, 1),
+            WeChatCodec.blob(3, code.toByteArray()),
+            WeChatCodec.blob(5, WeChatCodec.concat(WeChatCodec.blob(1, deviceName.toByteArray()), WeChatCodec.number(2, 1))),
         )
         val response = api(
             uin = identity.uin,
@@ -897,30 +888,30 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val fields = fields(response)
-        require(intField(fields, 1) == 0) {
+        val fields = WeChatCodec.fields(response)
+        require(WeChatCodec.intField(fields, 1) == 0) {
             text(
                 R.string.wechat_error_bind_failed,
                 "Pairing failed (bind %1\$d)",
-                intField(fields, 1),
+                WeChatCodec.intField(fields, 1),
             )
         }
-        val bindId = stringField(fields, 2)
+        val bindId = WeChatCodec.stringField(fields, 2)
         require(bindId.isNotBlank()) {
             text(R.string.wechat_error_bind_missing_id, "Pairing response is missing bind_id")
         }
-        val peerName = fields(one(fields, 4) ?: ByteArray(0)).let { device ->
-            stringField(device, 1)
+        val peerName = WeChatCodec.fields(WeChatCodec.one(fields, 4) ?: ByteArray(0)).let { device ->
+            WeChatCodec.stringField(device, 1)
         }
-        return BindResult(bindId, peerName, intField(fields, 3) != 0)
+        return BindResult(bindId, peerName, WeChatCodec.intField(fields, 3) != 0)
     }
 
     private fun fetchBindResult(identityJson: String, deviceName: String, bindId: String): Int {
         val identity = identity(identityJson, deviceName)
-        val request = concat(
-            number(1, identity.uin),
-            number(2, 1),
-            blob(3, bindId.toByteArray()),
+        val request = WeChatCodec.concat(
+            WeChatCodec.number(1, identity.uin),
+            WeChatCodec.number(2, 1),
+            WeChatCodec.blob(3, bindId.toByteArray()),
         )
         val response = api(
             uin = identity.uin,
@@ -931,15 +922,15 @@ object WeChatPairing {
             stamp = identity.stamp(),
             task = 1,
         )
-        val fields = fields(response)
-        require(intField(fields, 1) == 0) {
+        val fields = WeChatCodec.fields(response)
+        require(WeChatCodec.intField(fields, 1) == 0) {
             text(
                 R.string.wechat_error_bind_fetch_failed,
                 "Pairing query failed (fetch %1\$d)",
-                intField(fields, 1),
+                WeChatCodec.intField(fields, 1),
             )
         }
-        return intField(fields, 2)
+        return WeChatCodec.intField(fields, 2)
     }
 
     private fun pollBindResult(identityJson: String, deviceName: String, bindId: String) {
@@ -958,20 +949,9 @@ object WeChatPairing {
         )
     }
 
-    /** Stored identity, ready for the group commands. */
-    private class Identity(
-        val uin: Long,
-        val sharedKey: ByteArray,
-        val deviceInfo: String,
-        private val offset: Long,
-    ) {
-        fun stamp(): Long = System.currentTimeMillis() + offset
-    }
+    private fun buildDeviceInfo(deviceName: String): String = buildWeChatDeviceInfo(deviceName)
 
-    private fun buildDeviceInfo(deviceName: String): String =
-        "UniClipboard;research;standalone;$deviceName;sdk 34;PHONE"
-
-    private fun identity(identityJson: String, deviceName: String): Identity {
+    private fun identity(identityJson: String, deviceName: String): WeChatIdentity {
         val json = JSONObject(identityJson)
         val uin = json.optLong("uin")
         require(uin != 0L) { text(R.string.wechat_error_missing_uin, "Identity is missing UIN") }
@@ -980,7 +960,7 @@ object WeChatPairing {
         require(privatePem.isNotBlank() && serverKey.isNotBlank()) {
             text(R.string.wechat_error_missing_key, "Identity is missing keys")
         }
-        return Identity(
+        return WeChatIdentity(
             uin = uin,
             sharedKey = Secp128r1.deriveSharedKey(privatePem, serverKey),
             deviceInfo = buildDeviceInfo(deviceName),
@@ -1025,8 +1005,13 @@ object WeChatPairing {
             return cachedTimestampOffset
         }
         val body = ByteArray(0)
-        val response = post("/timestamp", body, baseHeaders(body, now, 0))
-        val server = fields(response)[1]?.firstOrNull()?.let(::varintValue) ?: return 0L
+        val response = WeChatTransport.post(
+            "/timestamp",
+            body,
+            WeChatCodec.baseHeaders(body, now, 0),
+            errorText = { text(R.string.wechat_error_http, "WeType HTTP %1\$d", it) },
+        )
+        val server = WeChatCodec.fields(response)[1]?.firstOrNull()?.let(WeChatCodec::varintValue) ?: return 0L
         val offset = server - now
         cachedTimestampOffset = offset
         cachedTimestampAt = now
@@ -1044,22 +1029,23 @@ object WeChatPairing {
         task: Int,
         serviceCommand: Int = 4814,
     ): ByteArray {
-        val envelope = encodeApiEnvelope(uin, subCommand, body, deviceInfo, stamp)
-        val encrypted = aes(envelope, key, encrypt = true)
-        val raw = postRaw(
+        val envelope = WeChatCodec.encodeApiEnvelope(uin, subCommand, body, deviceInfo, stamp)
+        val encrypted = WeChatCodec.aes(envelope, key, encrypt = true)
+        val raw = WeChatTransport.postRaw(
             "/api_v2",
             encrypted,
-            apiHeaders(encrypted, uin, subCommand, key, stamp, task, serviceCommand),
+            WeChatCodec.apiHeaders(encrypted, uin, subCommand, key, stamp, task, serviceCommand),
+            errorText = { text(R.string.wechat_error_http, "WeType HTTP %1\$d", it) },
         )
-        val base = fields(decodeResponse(raw, key))
-        return one(base, 6) ?: run {
+        val base = WeChatCodec.fields(WeChatCodec.decodeResponse(raw, key))
+        return WeChatCodec.one(base, 6) ?: run {
             // The envelope carries no business body on failure; surface what the
             // server did send so the cause is visible in the UI.
             val detail = base.entries
                 .sortedBy { it.key }
                 .joinToString(", ") { (field, values) ->
                     val value = values.firstOrNull()?.let { bytes ->
-                        val number = varintValue(bytes)
+                        val number = WeChatCodec.varintValue(bytes)
                         if (number != 0L && bytes.size <= 10) number.toString()
                         else bytes.toString(Charsets.UTF_8).takeIf { text ->
                             text.isNotEmpty() && text.all { it.code in 32..126 }
@@ -1078,304 +1064,4 @@ object WeChatPairing {
         }
     }
 
-    private fun decodeResponse(raw: RawResponse, key: ByteArray): ByteArray {
-        val decrypted = aes(raw.body, key, encrypt = false)
-        // Larger responses are Snappy-compressed before encryption and marked
-        // with `Kb-CompressionType: 2` (libime_net's snappy::Compress). Small
-        // ones stay plain, so keep a structural fallback for a missing header.
-        val plain = when {
-            raw.compression >= 2 -> Snappy.uncompress(decrypted)
-            fields(decrypted).containsKey(6) || fields(decrypted).containsKey(5) -> decrypted
-            else -> runCatching { Snappy.uncompress(decrypted) }.getOrNull() ?: decrypted
-        }
-        return plain
-    }
-
-    private fun baseHeaders(
-        body: ByteArray,
-        stamp: Long,
-        task: Int,
-        traceId: String = randomHex(8),
-    ): LinkedHashMap<String, String> =
-        linkedMapOf(
-            "Kb-OsType" to "1",
-            "Kb-Version" to WeTypeProtocol.APP_VER,
-            "Kb-SystemVersion" to WeTypeProtocol.SYSTEM_VERSION,
-            "Kb-PackageType" to WeTypeProtocol.PACKAGE_TYPE.toString(),
-            "Kb-TimeStamp" to stamp.toString(),
-            "Kb-BodyMd5" to md5Hex(body).uppercase(),
-            "Kb-TraceId" to traceId,
-            "Kb-TaskId" to task.toString(),
-            "Kb-Scene" to WeTypeProtocol.SCENE_API.toString(),
-            "Kb-CompressionType" to "1",
-            "Content-Type" to "application/octet-stream",
-            "Use_DebugNet" to "0",
-        )
-
-    private fun oauthHeaders(body: ByteArray, stamp: Long, task: Int): LinkedHashMap<String, String> {
-        val headers = baseHeaders(body, stamp, task)
-        headers["Kb-Uin"] = "0"
-        headers["Kb-DeviceCodeRestrictionV2"] = "1"
-        sign(
-            headers,
-            listOf("Kb-OsType", "Kb-Version", "Kb-Scene", "Kb-TimeStamp", "Kb-BodyMd5", "Kb-TraceId", "Kb-TaskId"),
-        )
-        return headers
-    }
-
-    private fun genUinHeaders(
-        body: ByteArray,
-        token: String,
-        stamp: Long,
-        task: Int,
-    ): LinkedHashMap<String, String> {
-        val headers = baseHeaders(body, stamp, task)
-        headers["Kb-GenUinToken"] = token
-        headers["Kb-DeviceCodeRestrictionV2"] = "1"
-        sign(
-            headers,
-            listOf(
-                "Kb-OsType", "Kb-Version", "Kb-Scene", "Kb-TimeStamp", "Kb-BodyMd5",
-                "Kb-GenUinToken", "Kb-TraceId", "Kb-TaskId",
-            ),
-        )
-        return headers
-    }
-
-    internal fun apiHeaders(
-        body: ByteArray,
-        uin: Long,
-        subCommand: Int,
-        key: ByteArray,
-        stamp: Long,
-        task: Int,
-        serviceCommand: Int = 4814,
-        traceId: String = randomHex(8),
-    ): LinkedHashMap<String, String> {
-        val headers = baseHeaders(body, stamp, task, traceId)
-        headers["Kb-Uin"] = uin.toString()
-        headers["Kb-CmdId"] = serviceCommand.toString()
-        headers["Kb-SubCmdId"] = subCommand.toString()
-        headers["Kb-SharedKeySuffix"] = String(key.copyOfRange(key.size - 4, key.size), Charsets.US_ASCII)
-        sign(
-            headers,
-            listOf(
-                "Kb-OsType", "Kb-Version", "Kb-Scene", "Kb-CmdId", "Kb-SubCmdId",
-                "Kb-TimeStamp", "Kb-BodyMd5", "Kb-Uin", "Kb-TraceId", "Kb-TaskId",
-            ),
-        )
-        return headers
-    }
-
-    private fun sign(headers: MutableMap<String, String>, order: List<String>) {
-        val text = order.joinToString("") { headers[it].orEmpty() } + SALT
-        headers["Kb-Sign"] = sha256Hex(text)
-    }
-
-    private class RawResponse(val body: ByteArray, val compression: Int)
-
-    private fun post(path: String, body: ByteArray, headers: Map<String, String>): ByteArray =
-        postRaw(path, body, headers).body
-
-    private fun postRaw(
-        path: String,
-        body: ByteArray,
-        headers: Map<String, String>,
-    ): RawResponse {
-        val connection = (URL(HOST + path).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = TIMEOUT_MILLIS
-            readTimeout = TIMEOUT_MILLIS
-            doOutput = true
-            useCaches = false
-            headers.forEach { (name, value) -> setRequestProperty(name, value) }
-        }
-        try {
-            connection.outputStream.use { it.write(body) }
-            val code = connection.responseCode
-            if (code !in 200..299) throw IOException(text(R.string.wechat_error_http, "WeType HTTP %1\$d", code))
-            val bytes = connection.inputStream.use { it.readBytes() }
-            val compression = connection.getHeaderField("Kb-CompressionType")
-                ?.trim()?.toIntOrNull() ?: 0
-            return RawResponse(bytes, compression)
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun aes(data: ByteArray, key: ByteArray, encrypt: Boolean): ByteArray {
-        val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
-        cipher.init(
-            if (encrypt) Cipher.ENCRYPT_MODE else Cipher.DECRYPT_MODE,
-            SecretKeySpec(key, "AES"),
-        )
-        return cipher.doFinal(data)
-    }
-
-    internal fun encodeGetGroupInfoRequest(
-        uin: Long,
-        filter: Long = 1L or 4L or 8L,
-        hotWordVersion: Long = 0L,
-    ): ByteArray = concat(
-        number(1, uin),
-        number(2, 1),
-        number(3, filter),
-        number(5, hotWordVersion),
-    )
-
-    internal fun encodeClipboardStateRequest(uin: Long, currentVersion: Long): ByteArray = concat(
-        number(1, uin),
-        number(2, 1),
-        number(3, 3), // FilterBoundList | FilterClipboard
-        number(4, currentVersion),
-    )
-
-    internal fun encodeSendClipboardMessageRequest(
-        uin: Long,
-        groupId: Long,
-        type: Int,
-        binaryData: ByteArray,
-        traceId: String,
-    ): ByteArray {
-        val message = concat(
-            number(2, type.toLong()),
-            blob(6, binaryData),
-            blob(9, traceId.toByteArray(Charsets.UTF_8)),
-        )
-        return concat(
-            number(1, uin),
-            number(2, 1),
-            blob(3, message),
-            number(4, groupId),
-        )
-    }
-
-    internal fun encodeApiEnvelope(
-        uin: Long,
-        subCommand: Int,
-        body: ByteArray,
-        deviceInfo: String,
-        stamp: Long,
-    ): ByteArray {
-        val header = concat(
-            *listOf(
-                "vid" to uin.toString(),
-                "app_ver" to WeTypeProtocol.APP_VER,
-                "platform" to "1",
-                "device" to deviceInfo,
-                "channelid" to "",
-                "client_timestamp" to stamp.toString(),
-            ).map { (name, value) ->
-                blob(1, concat(blob(1, name.toByteArray()), blob(2, value.toByteArray())))
-            }.toTypedArray()
-        )
-        return concat(
-            number(2, uin),
-            number(3, subCommand.toLong()),
-            blob(4, header),
-            blob(5, body),
-        )
-    }
-
-    private fun concat(vararg chunks: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream()
-        chunks.forEach(out::write)
-        return out.toByteArray()
-    }
-
-    private fun number(field: Int, value: Long): ByteArray =
-        concat(varint(field.toLong() shl 3), varint(value))
-
-    private fun blob(field: Int, value: ByteArray): ByteArray {
-        val tag = varint((field.toLong() shl 3) or 2)
-        val length = varint(value.size.toLong())
-        return concat(tag, length, value)
-    }
-
-    private fun varint(value: Long): ByteArray {
-        var current = value
-        val out = ByteArrayOutputStream()
-        while (current > 0x7F) {
-            out.write(((current and 0x7F) or 0x80).toInt())
-            current = current ushr 7
-        }
-        out.write(current.toInt())
-        return out.toByteArray()
-    }
-
-    private fun fields(data: ByteArray): Map<Int, List<ByteArray>> {
-        val result = HashMap<Int, MutableList<ByteArray>>()
-        var position = 0
-        while (position < data.size) {
-            val tag = readVarint(data, position) ?: break
-            position = tag.second
-            val field = (tag.first ushr 3).toInt()
-            when (tag.first and 7L) {
-                0L -> {
-                    val start = position
-                    val value = readVarint(data, position) ?: break
-                    position = value.second
-                    result.getOrPut(field) { ArrayList() }
-                        .add(data.copyOfRange(start, value.second))
-                }
-
-                2L -> {
-                    val length = readVarint(data, position) ?: break
-                    position = length.second
-                    val end = position + length.first.toInt()
-                    if (end < position || end > data.size) break
-                    result.getOrPut(field) { ArrayList() }.add(data.copyOfRange(position, end))
-                    position = end
-                }
-
-                1L -> position += 8
-                5L -> position += 4
-                else -> break
-            }
-        }
-        return result
-    }
-
-    private fun one(fields: Map<Int, List<ByteArray>>, field: Int): ByteArray? =
-        fields[field]?.firstOrNull()
-
-    private fun readVarint(data: ByteArray, start: Int): Pair<Long, Int>? {
-        var value = 0L
-        var shift = 0
-        var position = start
-        while (position < data.size) {
-            val byte = data[position].toLong() and 0xFF
-            position++
-            value = value or ((byte and 0x7F) shl shift)
-            if (byte and 0x80 == 0L) return value to position
-            shift += 7
-            if (shift > 63) return null
-        }
-        return null
-    }
-
-    private fun varintValue(data: ByteArray): Long = readVarint(data, 0)?.first ?: 0L
-
-    private fun intField(fields: Map<Int, List<ByteArray>>, field: Int): Int =
-        one(fields, field)?.let { varintValue(it).toInt() } ?: 0
-
-    private fun longField(fields: Map<Int, List<ByteArray>>, field: Int): Long =
-        one(fields, field)?.let(::varintValue) ?: 0L
-
-    private fun stringField(fields: Map<Int, List<ByteArray>>, field: Int): String =
-        one(fields, field)?.toString(Charsets.UTF_8) ?: ""
-
-    private fun md5Hex(data: ByteArray): String =
-        MessageDigest.getInstance("MD5").digest(data)
-            .joinToString("") { "%02X".format(it.toInt() and 0xFF) }
-
-    private fun md5Hex(text: String): String = md5Hex(text.toByteArray(Charsets.UTF_8))
-
-    private fun sha256Hex(text: String): String =
-        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02X".format(it.toInt() and 0xFF) }
-
-    private fun randomHex(bytes: Int): String = ByteArray(bytes)
-        .also(SecureRandom()::nextBytes)
-        .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 }
