@@ -67,7 +67,9 @@
 
 ### 5C 残余文件拆分
 
-- [ ] **拆 `WeTypeKernel` 组合流程**：已新增 `WeTypeEngineConfig`、`WeTypeShellState.applyDropLast`（回删操作与本地缓冲/分词段/提示改写的纯状态协调，单测覆盖 6 种结果）与 `WeTypeCandidatePaging`（预取/翻页/结束/加载上限状态机，单测覆盖请求、去重、结束与页预取），`WeTypeKernel` 约 2418 行。append/backspace/commit/fetch 仍直接绑定 Gboard hook 与线程模型，完整拆 `WeTypeCompositionController` 需要稳定设备自动化与额外接口层，当前风险仍高，暂不强行推进。
+- [x] **`WeTypeKernel` 解耦准备**：新增 `WeTypeShellState.planCommit`/`rawCommitText`/`clearComposition`（提交模式规划、分段转换与回删状态协调，单测覆盖 finish/partial/full/覆盖选词/清空）与 `WeTypeKeyRouter`（`SoftKey + WeTypeKeyActions + hasComposition → WeTypeKeyCommand`，单测覆盖数字/字母/大写/空格/删除/回车/分词/阅读列/标点）；`WeTypeKernel` 从 2418 行降到约 2335 行，`WeTypeShellState`/`WeTypeKeyRouter`/`WeTypeCandidatePaging` 均可独立单测；`docs/ARCHITECTURE.md` 已记录纯状态层、宿主绑定与执行管线的解耦边界。
+  - 验收：JVM 单测覆盖新增状态与路由分支，Gboard 输入回归通过（已完成）。
+- [ ] **拆 `WeTypeKernel` 组合流程**：`WeTypeEngineConfig`、`WeTypeShellState`（含回删/提交规划）、`WeTypeKeyRouter`、`WeTypeCandidatePaging` 已拆出；`setup` hook 注册、Gboard 反射、feed/main 线程管线、`postAfterFeeds` pending commit、`InputConnection`/候选 consumer/联想条应用仍绑定在 kernel。完整拆 `WeTypeCompositionController` 需要先扩充 26 键/标点/删除/联想条设备回归，再引入窄宿主端口；当前风险高，暂不强行推进。
   - 验收：Gboard hook 注册、组合状态更新、候选发布边界清晰，真机输入回归通过。
 - [x] **将 jinterop 静态包含块转为真实编译单元**：新增 `jinterop_internal.h` 集中声明跨单元共享状态/函数；原 `fake_jni_table.h`/`daemon_protocol.h` 转为 `fake_jni_table.c`/`daemon_protocol.c`，`cos_download.h` 的跨单元入口同步去掉 `static`，CMake 与 `scripts/test_native.sh` 按独立编译单元构建并删除旧头文件。`:app:testNative`、`:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleRelease` 通过；设备A 真机回归通过（导入/引擎启动/T9 输入/清除）。
   - 验收：CMake 多文件编译通过，native 测试与真机引擎启动正常（已完成）。
@@ -95,7 +97,7 @@
 ## 剩余项评估（当前停止继续优化的边界）
 
 - **5B 输入级设备回归 / UI 配对端到端**：已新增 `regression_test_device.sh` 覆盖安装/UI/导入/引擎启动/清除/恢复；MediaStore 与剪贴板图片仍依赖临时 helper APK，输入级键盘操作/配对 UI 自动化依赖屏幕与界面文案，维护成本高，待 CI/设备农场或真实需求出现时再扩展。
-- **5C 更深拆分**：`WeTypeKernel` 已拆出输入适配、候选渲染、ShellState/Formatter、CloudRuntime、EngineConfig、候选分页与 drop_last 状态协调，但 append/backspace/commit/fetch 仍与 Gboard hook 强耦合，继续拆需引入控制接口与更稳定设备自动化，风险高；`jinterop.c` 已缩至约 1355 行，JNI 表/命令协议/候选会话管理均为独立编译单元，`daemon_candidates.c` 约 1380 行且职责内聚，无高收益进一步拆分；`ClipboardSync` 已拆出 Policy/Media/ImageStore/Transfer 并消除重复上传编排，剩余生命周期/状态/应用保持在同一对象，避免回调接口碎片化。
+- **5C 更深拆分**：`WeTypeKernel` 已完成解耦准备（输入适配、候选渲染、ShellState/Formatter、提交/回删状态、按键路由、候选分页、CloudRuntime、EngineConfig），但 `setup` hook 注册、Gboard 反射、feed/main 线程管线、pending commit 与 InputConnection/候选 consumer 应用仍与 Gboard hook 强耦合；下一步需要先扩充 26 键/标点/删除/联想条设备回归并引入窄宿主端口，当前风险高；`jinterop.c` 已缩至约 1355 行，JNI 表/命令协议/候选会话管理均为独立编译单元，`daemon_candidates.c` 约 1380 行且职责内聚，无高收益进一步拆分；`ClipboardSync` 已拆出 Policy/Media/ImageStore/Transfer 并消除重复上传编排，剩余生命周期/状态/应用保持在同一对象，避免回调接口碎片化。
 - **5D detekt/ktlint**：会新增插件依赖、校验元数据和大基线；当前 `:app:check` 已包含 JVM 单测、native 测试与 Android lint，暂不叠加额外风格门禁。
 - **5E CI/正式签名/bundle**：需要用户确认或提供 secrets/keystore，无法由助手单方面决定。
 
