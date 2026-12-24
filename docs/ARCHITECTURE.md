@@ -57,8 +57,9 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
   - 只把按键/候选/提交/生命周期事件转发给 `WeTypeCompositionController`，自身不再持有组合缓冲、候选状态、分页或 feed/main 管线。
 - **组合控制器 `WeTypeCompositionController`**（约 1175 行）：
   - 持有组合 shell、候选/联想状态、分页状态、engine input/reading 状态与云候选事件。
-  - 承接按键分发、append/backspace/commit/fetch、候选渲染/联想发布、分页预取与引擎事件。
-  - 通过窄端口与纯状态组件工作：`WeTypeShellState`、`WeTypeKeyRouter`、`WeTypeCandidatePaging`、`WeTypeCompositionPipeline`、`WeTypeEditorHost`、`WeTypeCandidateHost`、`WeTypeEngineConfig`、`WeTypeInputAdapter`、`WeTypeCandidateRenderer`。
+  - 承接按键分发、append/backspace/commit/fetch、候选/联想发布、分页预取与引擎事件。
+  - 不直接依赖 `GboardRefs`、Gboard 反射或候选渲染器；只通过窄端口与纯状态组件工作：`WeTypeShellState`、`WeTypeKeyRouter`、`WeTypeCandidatePaging`、`WeTypeCompositionPipeline`、`WeTypeEditorHost`、`WeTypeCandidateHost`。
+  - `WeTypeCandidateHost` 额外承接 Gboard 动作码/标点转换、阅读列候选解析、候选列表与联想候选对象构建；`WeTypeKernel` 适配层持有 `GboardRefs` 并只做 hook 注册/回调转发。
 - **可独立 JVM 单测的组件**：ShellFormatter/ShellState、KeyRouter、CandidatePaging、CompositionPipeline、ClipboardPolicy/Media、协议 fixtures 等；Gboard 集成行为由 设备A 回归覆盖（T9/26 键、回删、空格提交、联想条、删除、标点、清除恢复）。
 
 ## 身份与协议

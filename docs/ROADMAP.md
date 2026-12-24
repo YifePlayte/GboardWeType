@@ -69,7 +69,7 @@
 
 - [x] **`WeTypeKernel` 解耦准备**：新增 `WeTypeShellState.planCommit`/`rawCommitText`/`clearComposition`（提交模式规划、分段转换与回删状态协调，单测覆盖 finish/partial/full/覆盖选词/清空）与 `WeTypeKeyRouter`（`SoftKey + WeTypeKeyActions + hasComposition → WeTypeKeyCommand`，单测覆盖数字/字母/大写/空格/删除/回车/分词/阅读列/标点）；新增 `WeTypeEditorHost`（InputConnection 提交/组合/上下文/双击空格句号）、`WeTypeCandidateHost`（OutputProcessor consumer/候选与联想发布/分页 holder 反射）两个窄宿主端口与 `WeTypeCompositionPipeline`（feed/main 串行、pending commit/context、`postAfterFeeds` 选择/联想回调，单测覆盖 partial/full/association/代际失效/清空）；`WeTypeKernel` 降到约 2088 行，`WeTypeShellState`/`WeTypeKeyRouter`/`WeTypeCandidatePaging`/`WeTypeCompositionPipeline` 均可独立单测；`docs/ARCHITECTURE.md` 已记录解耦边界。
   - 验收：JVM 单测覆盖新增状态、路由与提交管线分支，Gboard 输入回归通过（已完成）。
-- [x] **拆 `WeTypeKernel` 组合流程**：新增 `WeTypeCompositionController`（约 1175 行）承接组合状态、按键分发、append/backspace/commitShell/fetch、候选/联想状态、分页预取、云候选事件与输入会话生命周期；`WeTypeKernel` 缩到约 977 行，只保留 Gboard 兼容/生命周期、DexKit/反射、hook 注册/回调、云端 receiver 与适配转发。组合控制器复用 `WeTypeShellState`/`WeTypeKeyRouter`/`WeTypeCandidatePaging`/`WeTypeCompositionPipeline`/`WeTypeEditorHost`/`WeTypeCandidateHost`。JVM 单测、native 测试、lint、release 构建与 设备A 全量回归通过。
+- [x] **拆 `WeTypeKernel` 组合流程**：新增 `WeTypeCompositionController`（约 1175 行）承接组合状态、按键分发、append/backspace/commitShell/fetch、候选/联想状态、分页预取、云候选事件与输入会话生命周期；控制器不直接依赖 `GboardRefs`/反射/候选渲染器，Gboard 动作码/标点/阅读列/候选对象构建下沉到 `WeTypeCandidateHost`。`WeTypeKernel` 缩到约 977 行，只保留 Gboard 兼容/生命周期、DexKit/反射、hook 注册/回调、云端 receiver 与适配转发。组合控制器复用 `WeTypeShellState`/`WeTypeKeyRouter`/`WeTypeCandidatePaging`/`WeTypeCompositionPipeline`/`WeTypeEditorHost`/`WeTypeCandidateHost`。JVM 单测、native 测试、lint、release 构建与 设备A 全量回归通过。
   - 验收：Gboard hook 注册、组合状态更新、候选发布边界清晰，真机输入回归通过（已完成）。
 - [x] **将 jinterop 静态包含块转为真实编译单元**：新增 `jinterop_internal.h` 集中声明跨单元共享状态/函数；原 `fake_jni_table.h`/`daemon_protocol.h` 转为 `fake_jni_table.c`/`daemon_protocol.c`，`cos_download.h` 的跨单元入口同步去掉 `static`，CMake 与 `scripts/test_native.sh` 按独立编译单元构建并删除旧头文件。`:app:testNative`、`:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleRelease` 通过；设备A 真机回归通过（导入/引擎启动/T9 输入/清除）。
   - 验收：CMake 多文件编译通过，native 测试与真机引擎启动正常（已完成）。
@@ -114,5 +114,5 @@
 
 - 许可证已采用 GPL-3.0。
 - 剪贴板发送端已用现有设备组完成真机验证（测试图片可能短时同步到 设备B）。
-- 设备B 已更新到 `20261224.50`（仅安装更新/只读，默认 Gboard 未变）。
+- 设备B 已更新到 `20261224.54`（仅安装更新/只读，默认 Gboard 未变）。
 - Phase 5E 的 CI 启用、正式签名 keystore 与外部 bundle 删除时机。
