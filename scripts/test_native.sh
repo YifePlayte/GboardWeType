@@ -11,5 +11,6 @@ trap 'rm -f "$OUT"' EXIT
   "$ROOT/app/src/testNative/jinterop_test.c" \
   "$ROOT/app/src/main/cpp/fake_jni_table.c" \
   "$ROOT/app/src/main/cpp/daemon_protocol.c" \
+  "$ROOT/app/src/main/cpp/daemon_candidates.c" \
   -o "$OUT" -ldl -lpthread -lm
 "$OUT"

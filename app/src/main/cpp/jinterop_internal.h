@@ -171,4 +171,24 @@ extern void reg_sweep(void);
 extern void resync_sent(char *, size_t *, int *, const char *, int);
 extern const char *t9_group(int);
 extern void run_daemon(void *h, long sid);
+/* daemon candidates / shared helpers */
+extern int gwt_has_glyph(const char *text);
+extern int reg_release(void *);
+extern long long obj_long_field(JObj *, const char *, long long);
+extern int obj_int_field(JObj *, const char *, int);
+extern void set_last_input(const char *);
+extern int t9_pattern_matches(const char *, const char *);
+extern int t9_input_matches(const char *);
+extern char t9_digit_for(char);
+extern const char *cand_text(JObj *);
+extern void cand_pinyin(JObj *, char *, size_t);
+extern void word_syllables(const char *, char *, size_t);
+extern char g_pending_input[512];
+extern char g_fetch_internal[512];
+extern int g_proto_fd;
+extern pthread_cond_t g_cand_cv;
+extern CandEvent g_cand_q[CAND_QUEUE];
+extern int g_cand_qn;
+extern CandCache g_local_cache;
+
 #endif /* WETYPE_JINTEROP_INTERNAL_H */

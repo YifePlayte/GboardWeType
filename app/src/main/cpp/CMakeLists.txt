@@ -7,6 +7,7 @@ add_library(gwt_engine SHARED
     jinterop.c
     fake_jni_table.c
     daemon_protocol.c
+    daemon_candidates.c
     jni_bridge.c
 )
 
