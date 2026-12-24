@@ -176,7 +176,7 @@ fun EnginePage(
                                             message = null
                                         }.onFailure {
                                             message = context.getString(
-                                                R.string.engine_import_failed,
+                                                R.string.engine_clear_failed,
                                                 it.message ?: it.javaClass.simpleName,
                                             )
                                         }

@@ -347,16 +347,17 @@ Java_com_yifeplayte_gboardwetype_engine_NativeEngine_start(
                  man, brand, dev, model, android_get_device_api_level());
         setenv("WETYPE_DEVICE_INFO", info, 1);
     }
-    /* Keep in sync with WeTypeProtocol.APP_VER. */
-    if (!getenv("WETYPE_APP_VER") || !*getenv("WETYPE_APP_VER"))
-        setenv("WETYPE_APP_VER", "4.0.2.60201", 1);
+    /* Protocol constants are owned by Kotlin WeTypeProtocol and passed in env. */
+    if (!getenv("WETYPE_APP_VER") || !*getenv("WETYPE_APP_VER") ||
+        !getenv("WETYPE_PACKAGE_TYPE") || !*getenv("WETYPE_PACKAGE_TYPE")) {
+        BRIDGE_LOG("missing WETYPE_APP_VER/WETYPE_PACKAGE_TYPE");
+        goto fail;
+    }
     {
         char sysver[16];
         snprintf(sysver, sizeof sysver, "%d", android_get_device_api_level());
         setenv("WETYPE_SYSTEM_VERSION", sysver, 1);
     }
-    if (!getenv("WETYPE_PACKAGE_TYPE") || !*getenv("WETYPE_PACKAGE_TYPE"))
-        setenv("WETYPE_PACKAGE_TYPE", "3", 1);
     setenv("WETYPE_CLOUD_TIMEOUT_MS", "1500", 1);
     setenv("WETYPE_UIN",
            (uinStr && *uinStr) ? uinStr : "123456789012345", 1);

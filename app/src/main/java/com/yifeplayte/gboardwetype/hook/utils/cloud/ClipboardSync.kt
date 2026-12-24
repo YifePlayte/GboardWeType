@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
+import com.yifeplayte.gboardwetype.engine.WeTypeProtocol
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -44,7 +45,6 @@ object ClipboardSync {
     private const val SEND_DEDUP_WINDOW_MS = 2_000L
     private const val MAX_SEND_TEXT_BYTES = ClipboardMedia.MAX_TEXT_BYTES
     private const val MAX_RECEIVE_TEXT_BYTES = ClipboardMedia.MAX_TEXT_BYTES
-    private const val TEXT_COS_THRESHOLD_BYTES = 64 * 1024
     private const val MAX_CONTROL_PAYLOAD_BYTES = 32 * 1024
     private const val MEDIA_RETRY_ATTEMPTS = 2
     private const val MEDIA_RETRY_DELAY_MS = 500L
@@ -103,6 +103,20 @@ object ClipboardSync {
     @Volatile
     private var prefs: SharedPreferences? = null
     private var listener: ClipboardManager.OnPrimaryClipChangedListener? = null
+    @Volatile
+    private var issueSink: ((String, String?) -> Unit)? = null
+
+    private fun reportIssue(message: String) {
+        issueSink?.let { sink ->
+            runCatching { sink("clipboard", message) }
+        }
+    }
+
+    private fun clearIssue() {
+        issueSink?.let { sink ->
+            runCatching { sink("clipboard", null) }
+        }
+    }
 
     private fun ensureExecutorsLocked() {
         if (executor == null || executor!!.isShutdown) {
@@ -188,6 +202,7 @@ object ClipboardSync {
             Log.i(TAG, "clipboard sync $what cancelled")
         } else {
             Log.w(TAG, "clipboard sync $what failed: ${error.message}", error)
+            reportIssue("$what failed: ${error.message ?: error.javaClass.simpleName}")
         }
     }
 
@@ -226,6 +241,7 @@ object ClipboardSync {
             suppressImageDigest = ""
             suppressUntil = 0L
             prefs = null
+            issueSink = null
         }
         runCatching { oldExecutor?.shutdownNow() }
         runCatching { oldMediaExecutor?.shutdownNow() }
@@ -266,6 +282,7 @@ object ClipboardSync {
         groupId: Long,
         funcSwitch: Long,
         members: Set<Long>? = null,
+        onIssue: ((String, String?) -> Unit)? = null,
     ) {
         val ctx = context.applicationContext
         val uin = runCatching {
@@ -280,6 +297,7 @@ object ClipboardSync {
                 mediaGeneration++
             }
             appContext = ctx
+            if (onIssue != null) issueSink = onIssue
             identityJson = identity
             this.deviceName = deviceName
             this.groupId = groupId
@@ -509,6 +527,7 @@ object ClipboardSync {
                 return@onSuccess
             }
             if (version > 0L) saveVersion(version, gid)
+            clearIssue()
             Log.i(
                 TAG,
                 "clipboard sync sent image bytes=${bytes.size} mime=${kind?.mime ?: mime} version=$version",
@@ -537,7 +556,7 @@ object ClipboardSync {
             Log.i(TAG, "clipboard sync skip local text bytes=${bytes.size}")
             return
         }
-        val useCos = bytes.size > TEXT_COS_THRESHOLD_BYTES
+        val useCos = bytes.size > WeTypeProtocol.CLIPBOARD_TEXT_COS_THRESHOLD_BYTES
         if (useCos) {
             submitMedia(epoch) { sendTextCos(text, bytes, epoch) }
             return
@@ -547,12 +566,14 @@ object ClipboardSync {
         }
         result.onSuccess { version ->
             if (version > 0L) saveVersion(version, gid)
+            clearIssue()
             Log.i(
                 TAG,
                 "clipboard sync sent chars=${text.length} cos=$useCos version=$version",
             )
         }.onFailure { error ->
             Log.w(TAG, "clipboard sync send failed: ${error.message}", error)
+            reportIssue("send failed: ${error.message ?: error.javaClass.simpleName}")
         }
     }
 
@@ -596,6 +617,7 @@ object ClipboardSync {
                 return@onSuccess
             }
             if (version > 0L) saveVersion(version, gid)
+            clearIssue()
             Log.i(
                 TAG,
                 "clipboard sync sent chars=${text.length} cos=true version=$version",
@@ -623,6 +645,7 @@ object ClipboardSync {
             WeChatPairing.fetchClipboardState(identity, name, version)
         }
         result.onSuccess { state ->
+            clearIssue()
             if (state.groupId <= 0L) {
                 Log.i(TAG, "clipboard sync no longer in group")
                 synchronized(lock) {
@@ -674,6 +697,7 @@ object ClipboardSync {
             if (failedAt - lastRefreshErrorAt > 30_000L) {
                 lastRefreshErrorAt = failedAt
                 Log.w(TAG, "clipboard sync refresh failed: ${error.message}")
+                reportIssue("refresh failed: ${error.message ?: error.javaClass.simpleName}")
             }
         }
     }
@@ -714,6 +738,8 @@ object ClipboardSync {
                     members.isNotEmpty() && message.fromUin !in members ->
                         ignore = "senderNotMember"
                     funcSwitch and CLIPBOARD_SWITCH == 0L -> ignore = "switchOff"
+                    message.type == WeChatPairing.CLIPBOARD_TYPE_IMAGE_ORI ->
+                        ignore = "legacyImageUnsupported"
                     message.type !in setOf(
                         WeChatPairing.CLIPBOARD_TYPE_TEXT_ORI,
                         WeChatPairing.CLIPBOARD_TYPE_TEXT_COS,
@@ -785,7 +811,10 @@ object ClipboardSync {
             }
             text
         }
-        result.onSuccess { applyRemoteText(it, message, epoch) }.onFailure { error ->
+        result.onSuccess {
+            clearIssue()
+            applyRemoteText(it, message, epoch)
+        }.onFailure { error ->
             logMediaFailure("textCos", error, epoch)
         }
     }
@@ -856,6 +885,7 @@ object ClipboardSync {
                 Log.i(TAG, "clipboard sync imageCos cancelled")
                 return@onSuccess
             }
+            clearIssue()
             Log.i(
                 TAG,
                 "clipboard sync image received bytes=${saved.size} mime=${saved.kind.mime} " +
@@ -975,7 +1005,10 @@ object ClipboardSync {
                         ctx.contentResolver.delete(Uri.parse(previousUri), null, null)
                     }
                 }
-            }.onFailure { Log.w(TAG, "clipboard sync apply image failed", it) }
+            }.onFailure {
+                Log.w(TAG, "clipboard sync apply image failed", it)
+                reportIssue("apply image failed: ${it.message ?: it.javaClass.simpleName}")
+            }
             submitMedia(epoch) { cleanupSavedImages(ctx, keep = uri) }
         }
     }
@@ -1013,7 +1046,10 @@ object ClipboardSync {
                     "clipboard sync applied remote chars=${text.length} " +
                         "version=${message.version} from=${message.fromUin}",
                 )
-            }.onFailure { Log.w(TAG, "clipboard sync apply failed", it) }
+            }.onFailure {
+                Log.w(TAG, "clipboard sync apply failed", it)
+                reportIssue("apply text failed: ${it.message ?: it.javaClass.simpleName}")
+            }
         }
     }
 

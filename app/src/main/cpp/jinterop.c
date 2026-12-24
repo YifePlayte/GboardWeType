@@ -3899,9 +3899,9 @@ static int harness_net_login(void *h, const char *device_code) {
     const char *info = getenv("WETYPE_DEVICE_INFO");
     obj_set(&ni, "useDebugNet", 'z', (void *)0);
     obj_set(&ni, "logLevel", 'i', (void *)1);
-    obj_set(&ni, "appVer", 's',
-            getenv("WETYPE_APP_VER") && *getenv("WETYPE_APP_VER")
-                ? getenv("WETYPE_APP_VER") : "4.0.2.60201");
+    const char *app_ver = getenv("WETYPE_APP_VER");
+    if (!app_ver || !*app_ver) return -1;
+    obj_set(&ni, "appVer", 's', app_ver);
     obj_set(&ni, "deviceName", 's', info && *info ? info : "aarch64-linux");
     obj_set(&ni, "deviceCode", 's', device_code && *device_code ? device_code : "gboardwetype");
     obj_set(&ni, "channelId", 's', "");
@@ -3939,6 +3939,12 @@ int jinterop_main(int argc, char **argv) {
     const char *jni_lib = argc > 1 ? argv[1] : "runtime/libwxhld_jni.so";
     g_verbose = argc > 2 ? atoi(argv[2]) : 1;
     if (g_daemon_mode) g_verbose = 0;
+    const char *app_ver = getenv("WETYPE_APP_VER");
+    const char *package_type = getenv("WETYPE_PACKAGE_TYPE");
+    if (!app_ver || !*app_ver || !package_type || !*package_type) {
+        fprintf(stderr, "WETYPE_APP_VER and WETYPE_PACKAGE_TYPE are required\n");
+        return 2;
+    }
 
     void *h = dlopen(jni_lib, RTLD_NOW);
     if (!h) { printf("dlopen %s FAILED: %s\n", jni_lib, dlerror()); return 1; }
@@ -3979,9 +3985,7 @@ int jinterop_main(int argc, char **argv) {
         if (!sp || !*sp) sp = ".deps/wechat-ime/assets";
         obj_set(&g_initinfo, "sourcePath", 's', sp);
     }
-    obj_set(&g_initinfo, "appVer", 's',
-            getenv("WETYPE_APP_VER") && *getenv("WETYPE_APP_VER")
-                ? getenv("WETYPE_APP_VER") : "4.0.2");
+    obj_set(&g_initinfo, "appVer", 's', app_ver);
     obj_set(&g_initinfo, "systemVersion", 's',
             getenv("WETYPE_SYSTEM_VERSION") && *getenv("WETYPE_SYSTEM_VERSION")
                 ? getenv("WETYPE_SYSTEM_VERSION") : "37");
@@ -3990,9 +3994,7 @@ int jinterop_main(int argc, char **argv) {
                 ? getenv("WETYPE_DEVICE_INFO") : "aarch64-linux");
     obj_set(&g_initinfo, "devicePerformance", 'i', (void *)(long)devperf);
     obj_set(&g_initinfo, "logLevel", 'i', (void *)(long)0);
-    obj_set(&g_initinfo, "packageType", 'i',
-            (void *)(long)(getenv("WETYPE_PACKAGE_TYPE") && *getenv("WETYPE_PACKAGE_TYPE")
-                ? atoi(getenv("WETYPE_PACKAGE_TYPE")) : 3));
+    obj_set(&g_initinfo, "packageType", 'i', (void *)(long)atoi(package_type));
     obj_set(&g_initinfo, "debugLogConfig", 's', "{}");
     if (getenv("WETYPE_CLOUD_TIMEOUT_MS")) {
         static JObj expt, item, info;

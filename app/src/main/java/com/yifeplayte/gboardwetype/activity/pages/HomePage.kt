@@ -108,6 +108,7 @@ fun HomePage(engineImported: Boolean = true) {
                                 engineImported = engineImported,
                                 hookFailures = runtimeStatus?.hookFailures.orEmpty(),
                                 engineError = runtimeStatus?.engineError.orEmpty(),
+                                issues = runtimeStatus?.issues.orEmpty(),
                             )
                         }
                         gboard(

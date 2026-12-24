@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yifeplayte.gboardwetype.R
+import com.yifeplayte.gboardwetype.engine.RuntimeIssue
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -33,6 +34,7 @@ fun StatusCard(
     engineImported: Boolean = true,
     hookFailures: List<String> = emptyList(),
     engineError: String = "",
+    issues: List<RuntimeIssue> = emptyList(),
 ) {
     val degradedDetail = buildString {
         if (engineError.isNotBlank()) {
@@ -44,6 +46,15 @@ fun StatusCard(
                 stringResource(
                     R.string.module_status_hook_failures,
                     hookFailures.joinToString(", "),
+                )
+            )
+        }
+        if (issues.isNotEmpty()) {
+            if (isNotEmpty()) append('\n')
+            append(
+                stringResource(
+                    R.string.module_status_issue,
+                    issues.joinToString("\n") { "${it.source}: ${it.message}" },
                 )
             )
         }

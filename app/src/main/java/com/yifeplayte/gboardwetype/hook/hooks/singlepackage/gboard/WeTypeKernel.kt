@@ -17,8 +17,10 @@ import com.yifeplayte.gboardwetype.engine.EngineDaemon
 import com.yifeplayte.gboardwetype.engine.EngineGuest
 import com.yifeplayte.gboardwetype.engine.EngineInputContext
 import com.yifeplayte.gboardwetype.engine.EngineSelectResult
+import com.yifeplayte.gboardwetype.engine.FuzzyPinyinConfig
 import com.yifeplayte.gboardwetype.engine.EngineSessionProfile
 import com.yifeplayte.gboardwetype.engine.PinyinEngine
+import com.yifeplayte.gboardwetype.engine.RuntimeDiagnostics
 import com.yifeplayte.gboardwetype.engine.WeTypeCos
 import com.yifeplayte.gboardwetype.engine.WeTypePush
 import com.yifeplayte.gboardwetype.hook.utils.cloud.ClipboardSync
@@ -83,31 +85,6 @@ object WeTypeKernel : BaseHook() {
     private const val MIN_INPUT_LENGTH = 1
     private const val MAX_CONTEXT_CHARS = 2000
     private const val ENGINE_RETRY_MILLIS = 30_000L
-    private data class FuzzyPair(val key: String, val bit: Int, val default: Boolean)
-
-    /** Mirrors app/src/main/cpp/fuzzy_pinyin.h flag order. */
-    private val FUZZY_PAIRS = listOf(
-        FuzzyPair("fuzzy_z_zh", 1 shl 0, true),
-        FuzzyPair("fuzzy_c_ch", 1 shl 1, true),
-        FuzzyPair("fuzzy_s_sh", 1 shl 2, true),
-        FuzzyPair("fuzzy_n_l", 1 shl 3, false),
-        FuzzyPair("fuzzy_h_f", 1 shl 4, false),
-        FuzzyPair("fuzzy_r_l", 1 shl 5, false),
-        FuzzyPair("fuzzy_g_k", 1 shl 6, false),
-        FuzzyPair("fuzzy_an_ang", 1 shl 7, true),
-        FuzzyPair("fuzzy_en_eng", 1 shl 8, true),
-        FuzzyPair("fuzzy_in_ing", 1 shl 9, true),
-        FuzzyPair("fuzzy_ian_iang", 1 shl 10, false),
-        FuzzyPair("fuzzy_uan_uang", 1 shl 11, false),
-        FuzzyPair("fuzzy_on_ong", 1 shl 12, false),
-        FuzzyPair("fuzzy_eng_ong", 1 shl 13, false),
-        FuzzyPair("fuzzy_un_ong", 1 shl 14, false),
-        FuzzyPair("fuzzy_un_iong", 1 shl 15, false),
-        FuzzyPair("fuzzy_an_ai", 1 shl 16, false),
-        FuzzyPair("fuzzy_hui_fei", 1 shl 17, false),
-        FuzzyPair("fuzzy_huang_wang", 1 shl 18, false),
-    )
-
     @Volatile
     private var lastSpaceTapAt = 0L
 
@@ -278,6 +255,9 @@ object WeTypeKernel : BaseHook() {
     @Volatile
     private var runtimeActive = false
 
+    @Volatile
+    private var runtimeStatusDir: File? = null
+
     /** True while committing a candidate we selected ourselves (skip substitution). */
     @Volatile
     private var committingOurSelection = false
@@ -344,6 +324,7 @@ object WeTypeKernel : BaseHook() {
                     WeChatPairing.fetchGroupInfo(liveIdentity, pairingName)
                 }.onFailure {
                     Log.w("WeType group refresh from push failed", it)
+                    reportRuntimeIssue("group", "group refresh failed", it)
                 }.getOrNull() ?: return@execute
                 if (!runtimeActive) return@execute
                 Log.i(
@@ -358,7 +339,9 @@ object WeTypeKernel : BaseHook() {
                     group.groupId,
                     group.funcSwitch,
                     group.devices.map { it.uin }.toSet(),
+                    onIssue = ::onClipboardIssue,
                 )
+                clearRuntimeIssue("group")
                 broadcastGroupChanged(
                     context,
                     group.groupId,
@@ -397,12 +380,18 @@ object WeTypeKernel : BaseHook() {
                 onResult = { ready ->
                     if (runtimeActive) {
                         Log.i("WeType push -> $ready")
-                        if (!ready) schedulePushRetry(context, baseDir, identityJson, attempt)
+                        if (ready) {
+                            clearRuntimeIssue("push")
+                        } else {
+                            reportRuntimeIssue("push", "wetap init failed")
+                            schedulePushRetry(context, baseDir, identityJson, attempt)
+                        }
                     }
                 },
             )
         }.onFailure {
             Log.w("WeType push init failed", it)
+            reportRuntimeIssue("push", "push init failed", it)
         }.isSuccess
         if (!started && runtimeActive) {
             schedulePushRetry(context, baseDir, identityJson, attempt)
@@ -435,13 +424,24 @@ object WeTypeKernel : BaseHook() {
     }.getOrDefault("unknown")
 
     private fun writeRuntimeStatus(baseDir: File, failures: List<String>, error: String) {
-        runCatching {
-            val status = JSONObject()
-                .put("hookFailures", JSONArray(failures))
-                .put("engineReady", false)
-                .put("lastError", error)
-            File(baseDir, EngineGuest.STATUS_NAME).writeText(status.toString())
-        }.onFailure { Log.w("WeType runtime status write failed", it) }
+        RuntimeDiagnostics.update(
+            baseDir,
+            hookFailures = failures,
+            engineReady = false,
+            lastError = error,
+        )
+    }
+
+    private fun reportRuntimeIssue(source: String, message: String, error: Throwable? = null) {
+        runtimeStatusDir?.let { RuntimeDiagnostics.reportIssue(it, source, message, error) }
+    }
+
+    private fun clearRuntimeIssue(source: String) {
+        runtimeStatusDir?.let { RuntimeDiagnostics.clearIssue(it, source) }
+    }
+
+    private fun onClipboardIssue(source: String, message: String?) {
+        if (message == null) clearRuntimeIssue(source) else reportRuntimeIssue(source, message)
     }
 
     private fun releaseRuntime(context: Context, reason: String, clearClipboard: Boolean) {
@@ -467,6 +467,7 @@ object WeTypeKernel : BaseHook() {
         pushExecutor.shutdownNow()
         runCatching { activeEngine?.stop() }
             .onFailure { Log.w("WeType engine stop failed", it) }
+        runtimeStatusDir = null
         Log.i("WeType kernel released: $reason")
     }
 
@@ -491,6 +492,7 @@ object WeTypeKernel : BaseHook() {
             return
         }
         runtimeActive = true
+        runtimeStatusDir = baseDir
         Log.i("WeType kernel init Gboard version=${hostVersion(context)}")
         val refsResult = runCatching {
             DexKitCache.open(context, context.applicationInfo.sourceDir)
@@ -617,7 +619,9 @@ object WeTypeKernel : BaseHook() {
                                             DeviceName.forPairing(),
                                             groupId,
                                             funcSwitch,
+                                            onIssue = ::onClipboardIssue,
                                         )
+                                        clearRuntimeIssue("group")
                                         broadcastGroupChanged(
                                             context,
                                             groupId,
@@ -694,14 +698,19 @@ object WeTypeKernel : BaseHook() {
                             group.groupId,
                             group.funcSwitch,
                             group.devices.map { it.uin }.toSet(),
+                            onIssue = ::onClipboardIssue,
                         )
+                        clearRuntimeIssue("group")
                         broadcastGroupChanged(
                             context,
                             group.groupId,
                             group.funcSwitch,
                             group.hotWordVersion,
                         )
-                    }.onFailure { Log.w("WeType group sync failed", it) }
+                    }.onFailure {
+                        Log.w("WeType group sync failed", it)
+                        reportRuntimeIssue("group", "group sync failed", it)
+                    }
                 }
             }
         }
@@ -1592,7 +1601,7 @@ object WeTypeKernel : BaseHook() {
         )
         var fuzzyMask = 0
         if (XSharedPreferences.getBoolean(FUZZY_PINYIN_SWITCH, false)) {
-            for (pair in FUZZY_PAIRS) {
+            for (pair in FuzzyPinyinConfig.PAIRS) {
                 if (XSharedPreferences.getBoolean(pair.key, pair.default)) {
                     fuzzyMask = fuzzyMask or pair.bit
                 }

@@ -13,13 +13,13 @@
 
 - [x] **生命周期清理**：`WeTypeKernel` 增加统一 `releaseRuntime`（注销 receiver、停止推送/剪贴板/COS、关闭三个 executor、停止引擎），未导入/元数据无效/DexKit 或模块 APK 失败均走释放路径；`WeTypePush` 改为异步回调 + 5 秒超时；`ClipboardSync` 增加代际取消、媒体传输 2 次重试、`stop()`/`clear()` 统一关闭，大文本 COS 移入媒体 executor；设备A 验证正常启动与清除导入路径（日志 `WeType kernel released: engine not imported`，无 guest/prefs 残留）。
   - 验收：清除导入/引擎失败/重建后无线程/监听器残留。
-- [ ] **错误处理收敛**：分批审计 `runCatching`，区分可忽略错误与关键错误；建立统一诊断入口，关键失败写入 `runtime-status.json` 和设置页状态。
+- [x] **错误处理收敛**：新增 `RuntimeDiagnostics` 统一原子写入 guest `runtime-status.json`（`hookFailures`/`engineReady`/`lastError`/`issues`）；身份迁移、DexKit/模块 APK、设备组刷新、wetap 推送、剪贴板刷新/收发/应用失败写入诊断，恢复后清除；首页状态卡与「自动学习」页展示问题列表。
   - 验收：关键路径失败不再只有 logcat。
 - [x] **LevelDB 快照读**：`UserDictStore` 按固定长度读取文件快照，文件集合/大小/mtime 变化时重试一次；截断的 `.log` 尾部不再影响已提交记录；补充截断日志尾部测试。
   - 验收：引擎写入期间读取不崩溃、不返回半条记录。
-- [ ] **Root/系统路径抽象**：抽 `PrivilegedFs`/`RootShell` 统一封装 `/proc/1/root/...`、libsu、超时和错误码；提供非 root 只读降级，UI 明确提示。
+- [x] **Root/系统路径抽象**：新增 `RootShell`（libsu、超时/错误码、带缓存的 root 探测）与 `PrivilegedFs`（`/proc/1/root/...` 路径、guest 读写/导入/清理）；导入/清除/校验身份/重启均走统一入口，无 root 快速失败并显示本地化原因；清除失败在引擎页显示原因；设备A 验证导入与清除路径。
   - 验收：无 root 时不会卡死/崩溃，导入/清除按钮给出原因。
-- [ ] **协议细节**：处理或明确忽略 `ClipboardMsg.extraInfo`、`TypeImageOri`；文本 COS 阈值改为读取官方配置或明确常量说明；`fuzzy_pinyin.h` 与 `WeTypeKernel.FUZZY_PAIRS` 用生成/校验保持一致；去掉 C 侧重复版本兜底。
+- [x] **协议细节**：`ClipboardMsg.extraInfo` 与旧 `TypeImageOri` 明确记录为忽略并输出 `legacyImageUnsupported`；文本 COS 阈值统一为 `WeTypeProtocol.CLIPBOARD_TEXT_COS_THRESHOLD_BYTES` 并注释来源/限制；模糊音配置统一到 `FuzzyPinyinConfig`，C 头表补充默认值并由 `FuzzyPinyinConfigTest` 校验；移除 C 侧 `APP_VER`/`PACKAGE_TYPE` 版本兜底，改由 Kotlin 通过环境变量注入并在缺失时失败。
   - 验收：协议字段有文档和单测覆盖。
 
 ## Phase 2：测试补齐（重构前先兜底）

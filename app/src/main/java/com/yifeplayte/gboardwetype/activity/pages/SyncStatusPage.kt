@@ -31,6 +31,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yifeplayte.gboardwetype.R
+import com.yifeplayte.gboardwetype.engine.RuntimeDiagnostics
+import com.yifeplayte.gboardwetype.engine.RuntimeIssue
 import com.yifeplayte.gboardwetype.activity.ui.ErrorCard
 import com.yifeplayte.gboardwetype.activity.ui.refreshTexts
 import com.yifeplayte.gboardwetype.hook.utils.cloud.WeChatPairing
@@ -85,6 +87,7 @@ private data class LocalSyncStatus(
     val hookFailures: List<String> = emptyList(),
     val engineReady: Boolean = true,
     val engineError: String = "",
+    val issues: List<RuntimeIssue> = emptyList(),
 )
 
 private class SyncSnapshot {
@@ -159,6 +162,7 @@ fun SyncStatusPage(identityJson: String, onBack: () -> Unit) {
                         hookFailures = hookFailures,
                         engineReady = json.optBoolean("engineReady", true),
                         engineError = json.optString("lastError", ""),
+                        issues = RuntimeDiagnostics.parseIssues(json),
                     )
                 }.onFailure { snap.statusError = it.message.orEmpty() }
 
@@ -182,6 +186,7 @@ fun SyncStatusPage(identityJson: String, onBack: () -> Unit) {
 
     val hookFailures = status?.hookFailures.orEmpty()
     val engineError = status?.engineError.orEmpty()
+    val issues = status?.issues.orEmpty()
 
     PageScaffold(
         title = stringResource(R.string.sync_status_title),
@@ -306,6 +311,31 @@ fun SyncStatusPage(identityJson: String, onBack: () -> Unit) {
                         ) {
                             Text(
                                 text = stringResource(R.string.sync_status_engine_error, engineError),
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                color = MiuixTheme.colorScheme.onBackgroundVariant,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (issues.isNotEmpty()) {
+                    item {
+                        SmallTitle(text = stringResource(R.string.sync_status_issue_section))
+                    }
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .padding(bottom = 12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.module_status_issue,
+                                    issues.joinToString("\n") { "${it.source}: ${it.message}" },
+                                ),
                                 fontSize = 14.sp,
                                 lineHeight = 20.sp,
                                 color = MiuixTheme.colorScheme.onBackgroundVariant,

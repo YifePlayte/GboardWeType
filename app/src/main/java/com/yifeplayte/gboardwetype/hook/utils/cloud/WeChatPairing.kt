@@ -95,6 +95,15 @@ object WeChatPairing {
     data class UserWords(val words: List<UserWord>, val capacity: Int)
 
     /** One cross-device clipboard message (4814/34 clipboardMsg or 4814/36). */
+    /**
+     * `ClipboardMsg` from field 3 of `GetGroupInfo` / `SendClipboardMsg` or
+     * field 2 of `PushClipboardMsg`.
+     *
+     * [extraInfo] (field 8) is parsed for protocol completeness but currently
+     * ignored; official 4.0.2 image messages use [CLIPBOARD_TYPE_IMAGE_COS].
+     * Legacy [CLIPBOARD_TYPE_IMAGE_ORI] (type 5) is intentionally ignored by
+     * the sync layer because its payload format is not supported.
+     */
     data class ClipboardMessage(
         val version: Long,
         val type: Int,

@@ -61,13 +61,12 @@ class EngineDaemon(
     }
 
     private fun writeRuntimeStatusLocked() {
-        runCatching {
-            val status = JSONObject()
-                .put("hookFailures", JSONArray(hookFailures))
-                .put("engineReady", isReady)
-                .put("lastError", lastError.orEmpty())
-            File(baseDir, EngineGuest.STATUS_NAME).writeText(status.toString())
-        }.onFailure { EngineLog.w("WeType runtime status write failed", it) }
+        RuntimeDiagnostics.update(
+            baseDir,
+            hookFailures = hookFailures,
+            engineReady = isReady,
+            lastError = lastError.orEmpty(),
+        )
     }
 
     /** Native candidate-event push sink (set by the Gboard adapter). */
@@ -448,6 +447,7 @@ class EngineDaemon(
         result.put("hookFailures", JSONArray(hookFailures))
         result.put("engineReady", isReady)
         result.put("lastError", lastError.orEmpty())
+        result.put("issues", RuntimeDiagnostics.issuesJson(baseDir))
         return result
     }
 
@@ -717,8 +717,17 @@ class EngineDaemon(
                     WeChatPairing.ensureUnifiedIdentity(prefIdentity, DeviceName.forPairing())
                 }.onFailure {
                     EngineLog.w("WeType identity migrate failed: ${it.javaClass.simpleName}: ${it.message}", it)
+                    RuntimeDiagnostics.reportIssue(
+                        baseDir,
+                        "identity",
+                        "identity migration failed",
+                        it,
+                    )
                 }.getOrNull() ?: prefIdentity
                 else -> ""
+            }
+            if (identityProtocol(resolvedIdentity) == WeChatPairing.PROTOCOL) {
+                RuntimeDiagnostics.clearIssue(baseDir, "identity")
             }
             if (resolvedIdentity != prefIdentity) {
                 EngineLog.i(

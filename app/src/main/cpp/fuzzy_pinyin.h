@@ -36,28 +36,29 @@ typedef struct {
     const char *field;    /* SessionConfig$InputAugmenter 字段名，如 "enable_z_zh" */
     const char *desc;     /* 人类可读说明，如 "z = zh" */
     uint32_t flag;        /* 对应位掩码 */
+    int default_on;       /* 模块默认开关，与 FuzzyPinyinConfig 保持一致 */
 } WeTypeFuzzyPair;
 
 static const WeTypeFuzzyPair WETYPE_FUZZY_PAIRS[] = {
-    {"z_zh",       "enable_z_zh",       "z = zh",       WETYPE_FUZZY_Z_ZH},
-    {"c_ch",       "enable_c_ch",       "c = ch",       WETYPE_FUZZY_C_CH},
-    {"s_sh",       "enable_s_sh",       "s = sh",       WETYPE_FUZZY_S_SH},
-    {"n_l",        "enable_nl",         "n = l",        WETYPE_FUZZY_N_L},
-    {"h_f",        "enable_hf",         "h = f",        WETYPE_FUZZY_H_F},
-    {"r_l",        "enable_rl",         "r = l",        WETYPE_FUZZY_R_L},
-    {"g_k",        "enable_gk",         "g = k",        WETYPE_FUZZY_G_K},
-    {"an_ang",     "enable_ang",        "an = ang",     WETYPE_FUZZY_AN_ANG},
-    {"en_eng",     "enable_eng",        "en = eng",     WETYPE_FUZZY_EN_ENG},
-    {"in_ing",     "enable_ing",        "in = ing",     WETYPE_FUZZY_IN_ING},
-    {"ian_iang",   "enable_iang",       "ian = iang",   WETYPE_FUZZY_IAN_IANG},
-    {"uan_uang",   "enable_uang",       "uan = uang",   WETYPE_FUZZY_UAN_UANG},
-    {"on_ong",     "enable_ong",        "on = ong",     WETYPE_FUZZY_ON_ONG},
-    {"eng_ong",    "enable_eng_ong",    "eng = ong",    WETYPE_FUZZY_ENG_ONG},
-    {"un_ong",     "enable_un_ong",     "un = ong",     WETYPE_FUZZY_UN_ONG},
-    {"un_iong",    "enable_un_iong",    "un = iong",    WETYPE_FUZZY_UN_IONG},
-    {"an_ai",      "enable_an_ai",      "an = ai",      WETYPE_FUZZY_AN_AI},
-    {"hui_fei",    "enable_hui_fei",    "hui = fei",    WETYPE_FUZZY_HUI_FEI},
-    {"huang_wang", "enable_huang_wang", "huang = wang", WETYPE_FUZZY_HUANG_WANG},
+    {"z_zh",       "enable_z_zh",       "z = zh",       WETYPE_FUZZY_Z_ZH,       1},
+    {"c_ch",       "enable_c_ch",       "c = ch",       WETYPE_FUZZY_C_CH,       1},
+    {"s_sh",       "enable_s_sh",       "s = sh",       WETYPE_FUZZY_S_SH,       1},
+    {"n_l",        "enable_nl",         "n = l",        WETYPE_FUZZY_N_L,        0},
+    {"h_f",        "enable_hf",         "h = f",        WETYPE_FUZZY_H_F,        0},
+    {"r_l",        "enable_rl",         "r = l",        WETYPE_FUZZY_R_L,        0},
+    {"g_k",        "enable_gk",         "g = k",        WETYPE_FUZZY_G_K,        0},
+    {"an_ang",     "enable_ang",        "an = ang",     WETYPE_FUZZY_AN_ANG,     1},
+    {"en_eng",     "enable_eng",        "en = eng",     WETYPE_FUZZY_EN_ENG,     1},
+    {"in_ing",     "enable_ing",        "in = ing",     WETYPE_FUZZY_IN_ING,     1},
+    {"ian_iang",   "enable_iang",       "ian = iang",   WETYPE_FUZZY_IAN_IANG,   0},
+    {"uan_uang",   "enable_uang",       "uan = uang",   WETYPE_FUZZY_UAN_UANG,   0},
+    {"on_ong",     "enable_ong",        "on = ong",     WETYPE_FUZZY_ON_ONG,     0},
+    {"eng_ong",    "enable_eng_ong",    "eng = ong",    WETYPE_FUZZY_ENG_ONG,    0},
+    {"un_ong",     "enable_un_ong",     "un = ong",     WETYPE_FUZZY_UN_ONG,     0},
+    {"un_iong",    "enable_un_iong",    "un = iong",    WETYPE_FUZZY_UN_IONG,    0},
+    {"an_ai",      "enable_an_ai",      "an = ai",      WETYPE_FUZZY_AN_AI,      0},
+    {"hui_fei",    "enable_hui_fei",    "hui = fei",    WETYPE_FUZZY_HUI_FEI,    0},
+    {"huang_wang", "enable_huang_wang", "huang = wang", WETYPE_FUZZY_HUANG_WANG, 0},
 };
 
 static const size_t WETYPE_FUZZY_PAIRS_COUNT = sizeof(WETYPE_FUZZY_PAIRS) / sizeof(WETYPE_FUZZY_PAIRS[0]);
