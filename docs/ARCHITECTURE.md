@@ -57,10 +57,11 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
   - `WeTypeInputAdapter` / `WeTypeCandidateRenderer` / `WeTypeEngineConfig`：输入/候选适配与引擎配置映射。
   - `WeTypeEditorHost`：窄编辑器端口，承接 `InputConnection` 提交/组合文本/清空/上下文抓取/双击空格句号。
   - `WeTypeCandidateHost`：窄候选输出端口，承接 Gboard OutputProcessor consumer、候选/联想发布、分页 holder 反射。
+  - `WeTypeCompositionPipeline`：组合调度管线，承接有序 feed 队列、feed/main 串行、pending commit/context 与 `postAfterFeeds` 选择/联想结果回调，可用 fake engine + executor 单测。
 - **仍在 Kernel 的组合执行与宿主绑定**：
   - `setup` hook 注册、`GboardRefs`/DexKit 反射、`InputMethodService` 生命周期与 Gboard hook 回调。
-  - feed/main 线程串行、`postAfterFeeds` pending commit 管线、引擎调用与结果发布。
-- **下一步解耦前提**：设备A 回归已扩充到 26 键、组合回删、空格提交、联想条显示/隐藏、删除与标点；下一步可将 feed/main 线程与 pending commit 管线迁入组合控制器，并继续复用这两个宿主端口，避免引入回调接口。
+  - append/backspace/commitShell/fetch、候选/联想状态更新、云候选事件与组合流程编排。
+- **下一步解耦前提**：设备A 回归已覆盖 26 键、组合回删、空格提交、联想条显示/隐藏、删除与标点；下一步可将上述组合编排迁入组合控制器，复用 `WeTypeCompositionPipeline` 与两个宿主端口，hook 注册/发现保留为 Gboard 适配层。
 
 ## 身份与协议
 
@@ -116,7 +117,7 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
   `gradle/libs.versions.toml`，带 `app/gradle.lockfile` 与
   `gradle/verification-metadata.xml`。
 - 验证命令：`./gradlew :app:testDebugUnitTest :app:testNative :app:lintDebug :app:assembleRelease`。
-- JVM 单测覆盖协议 fixtures、状态机、COS/加解密、用户词库快照、模糊音、兼容版本与组合回删/候选分页状态机；
+- JVM 单测覆盖协议 fixtures、状态机、COS/加解密、用户词库快照、模糊音、兼容版本、组合回删/候选分页状态机与组合提交管线；
   `:app:testNative` 分别编译 `fake_jni_table.c`/`daemon_protocol.c`/`daemon_candidates.c` 与测试入口，覆盖行协议/候选缓存/队列压力/命令协议。
 - 真机回归：`scripts/regression_test_device.sh` 自动执行安装、UI smoke、导入官方 APK、
   启动校验、T9/26 键输入、组合回删、空格提交、联想条显示/隐藏、删除、标点、清除与恢复；
