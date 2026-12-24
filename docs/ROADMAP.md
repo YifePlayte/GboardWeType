@@ -58,7 +58,7 @@
 
 ### 5B 自动化测试与设备回归
 
-- [x] **核心设备回归脚本**：新增 `scripts/regression_test_device.sh`（`DEVICE_SERIAL`/`CONFIRM_TEST_DEVICE=1`，不触碰 设备B）：安装 APK、UI smoke、定位并操作导入官方 APK、重启 Gboard 校验 `WeType engine ready`/`WeType kernel ready`/`runtime-status.json`、清除导入并检查 guest/prefs 无残留、恢复原输入法。设备A 实跑 `ALL REGRESSION CHECKS PASSED`；MediaStore/剪贴板图片仍沿用 Phase 0 的临时 helper 手工回归，不把 helper APK 放入仓库。
+- [x] **核心设备回归脚本**：新增 `scripts/regression_test_device.sh`（`DEVICE_SERIAL`/`CONFIRM_TEST_DEVICE=1`，不触碰 设备B）：安装 APK、UI smoke、定位并操作导入官方 APK、重启 Gboard 校验 `WeType engine ready`/`WeType kernel ready`/`runtime-status.json`、T9 `nihao` 输入选首候选并校验 WeType 提交日志与输入框文本、清除导入并检查 guest/prefs 无残留、恢复原输入法。设备A 实跑 `ALL REGRESSION CHECKS PASSED`；MediaStore/剪贴板图片仍沿用 Phase 0 的临时 helper 手工回归，不把 helper APK 放入仓库。
   - 验收：一条命令可在 设备A 重复执行并输出 PASS/FAIL 与清理结果。
 - [x] **Native 协议单测**：`jinterop_test.c` 增加命令协议测试（`cmd_read`/`cmd_next_is_batch` 非阻塞读取、半行/长行截断、`hexv`/`hex_to_alloc`/`t9_group` 边界），`:app:testNative` 覆盖基础分支与异常输入。
 - [ ] **模块 UI 配对端到端**：用临时双身份在 设备A 验证模块设置页首次无身份配对流程，结束后恢复/清理临时身份与设备组。

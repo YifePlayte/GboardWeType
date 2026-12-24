@@ -158,9 +158,45 @@ STATUS=$(adb_cmd shell "su -c 'cat $GUEST/runtime-status.json'" 2>/dev/null | tr
 echo "$STATUS" | grep -Fq '"engineReady":true' || { echo "FAIL: runtime-status engineReady missing: $STATUS"; exit 1; }
 echo "PASS engine startup"
 
+echo "== input-level smoke: T9 nihao -> first candidate -> committed text"
+adb_cmd shell "am force-stop $PKG; am start -n $PKG/.activity.MainActivity" >/dev/null
+sleep 3
+ui_tap_text "点这里输入拼音" || { echo "FAIL: test input field not reachable"; exit 1; }
+sleep 2
+adb_cmd shell dumpsys input_method | grep -Fq "mInputShown=true" || { echo "FAIL: soft keyboard not shown"; exit 1; }
+adb_cmd shell wm size | grep -Fq "1200x2608" || { echo "FAIL: unexpected test device resolution (expected 1200x2608)"; exit 1; }
+adb_cmd logcat -c
+for point in "910 2128" "340 2128" "340 2128" "340 1908" "910 2128"; do
+  adb_cmd shell input tap $point >/dev/null
+  sleep 0.25
+done
+sleep 2
+# First candidate in the Gboard 9-key strip at 1200x2608 (grid from screenshot).
+adb_cmd shell input tap 85 1758 >/dev/null
+sleep 2
+adb_cmd logcat -d -s GboardWeType:* > "$UI_XML" || true
+COMMITTED=$(python3 - "$UI_XML" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding='utf-8', errors='replace').read()
+for pattern in (
+    r'WeType shell committed (.+?) \(index=',
+    r'WeType committed (.+?) \(marker=',
+):
+    matches = re.findall(pattern, text)
+    if matches:
+        print(matches[-1].strip())
+        break
+PY
+)
+[[ -n "$COMMITTED" ]] || { echo "FAIL: WeType did not commit a candidate"; cat "$UI_XML"; exit 1; }
+echo "committed=$COMMITTED"
+ui_dump
+ui_has "$COMMITTED" || { echo "FAIL: committed text not visible in input field"; exit 1; }
+echo "PASS input smoke"
+
 echo "== clear import and verify cleanup"
-adb_cmd shell "am start -n $PKG/.activity.MainActivity" >/dev/null
-sleep 1
+adb_cmd shell "am force-stop $PKG; am force-stop com.android.documentsui; am start -n $PKG/.activity.MainActivity" >/dev/null
+sleep 3
 # After Gboard start the module activity may already be on engine page; navigate safely.
 ui_dump || true
 if ! ui_has "清除已导入的 APK"; then
