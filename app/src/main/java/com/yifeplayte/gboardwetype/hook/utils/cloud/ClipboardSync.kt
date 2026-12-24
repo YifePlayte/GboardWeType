@@ -38,9 +38,6 @@ object ClipboardSync {
     private const val REFRESH_THROTTLE_MS = 60_000L
     private const val SUPPRESS_WINDOW_MS = 5_000L
     private const val SEND_DEDUP_WINDOW_MS = 2_000L
-    private const val MAX_SEND_TEXT_BYTES = ClipboardMedia.MAX_TEXT_BYTES
-    private const val MAX_RECEIVE_TEXT_BYTES = ClipboardMedia.MAX_TEXT_BYTES
-    private const val MAX_CONTROL_PAYLOAD_BYTES = ClipboardPolicy.MAX_CONTROL_PAYLOAD_BYTES
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private fun createExecutor(name: String): ExecutorService =
@@ -496,7 +493,7 @@ object ClipboardSync {
         }
         if (identity.isBlank() || gid == 0L || fs and CLIPBOARD_SWITCH == 0L) return
         val bytes = text.toByteArray(Charsets.UTF_8)
-        if (bytes.isEmpty() || bytes.size > MAX_SEND_TEXT_BYTES || text.contains('\u0000')) {
+        if (bytes.isEmpty() || bytes.size > ClipboardMedia.MAX_TEXT_BYTES || text.contains('\u0000')) {
             Log.i(TAG, "clipboard sync skip local text bytes=${bytes.size}")
             return
         }
@@ -652,8 +649,8 @@ object ClipboardSync {
                 members = members,
                 funcSwitch = funcSwitch,
                 message = message,
-                maxTextBytes = MAX_RECEIVE_TEXT_BYTES,
-                maxControlPayloadBytes = MAX_CONTROL_PAYLOAD_BYTES,
+                maxTextBytes = ClipboardMedia.MAX_TEXT_BYTES,
+                maxControlPayloadBytes = ClipboardPolicy.MAX_CONTROL_PAYLOAD_BYTES,
                 clipboardSwitchBit = CLIPBOARD_SWITCH,
             )
             // Advance the version before content filters, the same as the
@@ -687,7 +684,7 @@ object ClipboardSync {
             WeChatPairing.CLIPBOARD_TYPE_TEXT_ORI -> {
                 val text = String(message.binaryData, Charsets.UTF_8)
                 val bytes = text.toByteArray(Charsets.UTF_8)
-                if (text.isEmpty() || bytes.size > MAX_RECEIVE_TEXT_BYTES || text.contains('\u0000')) {
+                if (text.isEmpty() || bytes.size > ClipboardMedia.MAX_TEXT_BYTES || text.contains('\u0000')) {
                     Log.i(TAG, "clipboard sync ignore $source invalid text bytes=${bytes.size}")
                     return
                 }

@@ -40,6 +40,27 @@ internal object ClipboardTransfer {
             block = block,
         )
 
+    private fun uploadWithRetry(
+        identity: String,
+        deviceName: String,
+        extension: String,
+        bytes: ByteArray,
+        what: String,
+        isActive: () -> Boolean,
+    ): WeChatPairing.ClipUpload =
+        retry(isActive) {
+            val upload = WeChatPairing.requestClipboardUpload(identity, deviceName, extension)
+            if (upload.fileSizeLimitKB > 0L &&
+                bytes.size.toLong() > upload.fileSizeLimitKB * 1024L
+            ) {
+                throw IllegalArgumentException(
+                    "clipboard $what exceeds ${upload.fileSizeLimitKB}KB"
+                )
+            }
+            ClipboardMedia.put(upload.uploadUrl, bytes) { !isActive() }
+            upload
+        }
+
     fun sendImage(
         identity: String,
         deviceName: String,
@@ -49,18 +70,14 @@ internal object ClipboardTransfer {
         isActive: () -> Boolean,
     ): Long {
         val encrypted = ClipboardMedia.encryptImage(bytes)
-        val upload = retry(isActive) {
-            val upload = WeChatPairing.requestClipboardUpload(identity, deviceName, extension)
-            if (upload.fileSizeLimitKB > 0L &&
-                bytes.size.toLong() > upload.fileSizeLimitKB * 1024L
-            ) {
-                throw IllegalArgumentException(
-                    "clipboard image exceeds ${upload.fileSizeLimitKB}KB"
-                )
-            }
-            ClipboardMedia.put(upload.uploadUrl, encrypted.data) { !isActive() }
-            upload
-        }
+        val upload = uploadWithRetry(
+            identity,
+            deviceName,
+            extension,
+            encrypted.data,
+            "image",
+            isActive,
+        )
         checkActive(isActive)
         val payload = JSONObject()
             .put("version", 1)
@@ -92,18 +109,7 @@ internal object ClipboardTransfer {
         bytes: ByteArray,
         isActive: () -> Boolean,
     ): Long {
-        val upload = retry(isActive) {
-            val upload = WeChatPairing.requestClipboardUpload(identity, deviceName, "txt")
-            if (upload.fileSizeLimitKB > 0L &&
-                bytes.size.toLong() > upload.fileSizeLimitKB * 1024L
-            ) {
-                throw IllegalArgumentException(
-                    "clipboard text exceeds ${upload.fileSizeLimitKB}KB"
-                )
-            }
-            ClipboardMedia.put(upload.uploadUrl, bytes) { !isActive() }
-            upload
-        }
+        val upload = uploadWithRetry(identity, deviceName, "txt", bytes, "text", isActive)
         checkActive(isActive)
         return WeChatPairing.sendClipboardMessage(
             identityJson = identity,
