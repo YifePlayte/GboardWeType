@@ -12,6 +12,10 @@ kotlin {
     }
 }
 
+dependencyLocking {
+    lockAllConfigurations()
+}
+
 android {
     compileSdk {
         version = release(37) {
@@ -25,12 +29,30 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
+    val gitCommitCount = providers.exec {
+        commandLine("git", "rev-list", "--count", "HEAD")
+    }.standardOutput.asText.map { it.trim().toIntOrNull() ?: 0 }.getOrElse(0)
+    val gitCommitDate = providers.exec {
+        commandLine("git", "show", "-s", "--format=%cd", "--date=format:%Y%m%d", "HEAD")
+    }.standardOutput.asText.map { it.trim() }.getOrElse("")
+    // Keep monotonic above the old epoch-minute scheme while staying reproducible
+    // for a given git commit.
+    val reproducibleVersionCode = if (gitCommitCount > 0) 30_000_000 + gitCommitCount else 0
+
     defaultConfig {
         applicationId = "com.yifeplayte.gboardwetype"
         minSdk = 33
         targetSdk = 37
-        versionCode = (System.currentTimeMillis() / 60_000L).toInt()
-        versionName = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").format(LocalDateTime.now())
+        versionCode = if (reproducibleVersionCode > 0) {
+            reproducibleVersionCode
+        } else {
+            (System.currentTimeMillis() / 60_000L).toInt()
+        }
+        versionName = if (gitCommitCount > 0) {
+            "${gitCommitDate.ifBlank { "dev" }}.$gitCommitCount"
+        } else {
+            DateTimeFormatter.ofPattern("yyyyMMddHHmmss").format(LocalDateTime.now())
+        }
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -107,26 +129,30 @@ tasks.register<Exec>("testNative") {
     commandLine("bash", rootProject.file("scripts/test_native.sh").absolutePath)
 }
 
+tasks.named("check") {
+    dependsOn("testNative", "lintDebug")
+}
+
 dependencies {
-    compileOnly("io.github.libxposed:api:102.0.0")
-    implementation("io.github.libxposed:service:102.0.0")
-    implementation("io.github.lingqiqi5211.ezhooktool:core:1.1.3")
-    implementation("io.github.lingqiqi5211.ezhooktool:hook-xposed-102:1.1.3")
-    implementation("com.github.topjohnwu.libsu:core:6.0.0")
-    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
-    implementation("org.luckypray:dexkit:2.3.0")
+    compileOnly(libs.libxposed.api)
+    implementation(libs.libxposed.service)
+    implementation(libs.ezhooktool.core)
+    implementation(libs.ezhooktool.xposed)
+    implementation(libs.libsu.core)
+    implementation(libs.hiddenapibypass)
+    implementation(libs.dexkit)
 
-    implementation("androidx.core:core-ktx:1.18.0")
-    implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.compose.foundation:foundation-android:1.13.0")
-    implementation("androidx.compose.runtime:runtime-android:1.13.0")
-    implementation("androidx.compose.material:material-icons-extended:1.7.6")
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.runtime)
+    implementation(libs.androidx.material.icons.extended)
 
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-nav-android:0.9.4")
+    implementation(libs.miuix.ui)
+    implementation(libs.miuix.preference)
+    implementation(libs.miuix.blur)
+    implementation(libs.miuix.icons)
+    implementation(libs.miuix.nav)
 
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
 }

@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,6 +43,7 @@ fun EnginePage(
     onImportedChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val serviceReady = rememberServiceReady()
     var meta by remember { mutableStateOf<EngineApkMeta?>(EngineImport.readMeta(context)) }
@@ -61,9 +63,9 @@ fun EnginePage(
                 result.onSuccess {
                     meta = it
                     onImportedChanged(true)
-                    message = context.getString(R.string.engine_import_success, it.version)
+                    message = resources.getString(R.string.engine_import_success, it.version)
                 }.onFailure {
-                    message = context.getString(
+                    message = resources.getString(
                         R.string.engine_import_failed,
                         it.message ?: it.javaClass.simpleName,
                     )
@@ -175,7 +177,7 @@ fun EnginePage(
                                             onImportedChanged(false)
                                             message = null
                                         }.onFailure {
-                                            message = context.getString(
+                                            message = resources.getString(
                                                 R.string.engine_clear_failed,
                                                 it.message ?: it.javaClass.simpleName,
                                             )

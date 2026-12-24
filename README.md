@@ -27,19 +27,25 @@ app/src/main/cpp/
 └── CMakeLists.txt   构建 libgwt_engine.so 与 libandroi_.so
 docs/
 ├── ARCHITECTURE.md  当前架构与数据流（以本文和代码为准）
-├── PLAN.md          开发、协议与真机验证历史记录
-└── ENGINE_CONTRACT.md  Gboard 引擎契约历史记录
-.github/workflows/ci.yml.disabled  JVM 单测 + release 构建模板（当前禁用）
-scripts/deploy_test_device.sh  构建、安装并配置 设备A 上的 LSPosed
+├── GBOARD_COMPATIBILITY.md  Gboard 兼容矩阵与升级检查清单
+├── ENGINE_UPGRADE.md  微信输入法引擎升级检查清单
+├── ROADMAP.md       剩余技术债与阶段计划
+├── TODO.md          发布/CI 待办
+└── history/         开发与逆向历史归档（PLAN.md / ENGINE_CONTRACT.md）
+.github/workflows/ci.yml.disabled  JVM/原生单测 + lint + release 构建模板（当前禁用）
+scripts/deploy_test_device.sh  仅测试设备的 LSPosed 部署脚本（需显式确认）
+scripts/test_native.sh  宿主机 C 测试（行协议/候选缓存/队列）
 ```
 
 ## 构建
 
 ```bash
-./gradlew :app:testDebugUnitTest
-./gradlew :app:assembleRelease
-# 输出: app/build/outputs/apk/release/GboardWeType-<timestamp>.apk
+./gradlew :app:testDebugUnitTest :app:testNative :app:lintDebug :app:assembleRelease
+# 输出: app/build/outputs/apk/release/GboardWeType-<提交日期>.<提交数>.apk
 ```
+`versionCode = 30000000 + git 提交数`（保持高于旧时间戳方案且可复现）；依赖版本在
+`gradle/libs.versions.toml`，并带 `app/gradle.lockfile` 与
+`gradle/verification-metadata.xml`。
 
 仅构建 `arm64-v8a`；模块 APK 不包含微信引擎库/词库。CI 工作流模板见
 `.github/workflows/ci.yml.disabled`（当前按要求禁用，重命名为 `.yml` 并启用 workflow 后生效）。
@@ -80,7 +86,7 @@ apksigner verify --print-certs app/build/outputs/apk/release/GboardWeType-*.apk
 ## 已知限制
 
 - 引擎运行在 Gboard 进程内，内存与稳定性风险由 Gboard 进程承担。
-- Gboard hook 依赖 Gboard 内部类结构（通过 DexKit 解析），Gboard 升级可能导致 hook 失效；失败时 logcat 与「自动学习」页会显示未安装的 Hook 名称。
+- Gboard hook 仅对验证过的 18.8.4 启用（见 `docs/GBOARD_COMPATIBILITY.md`）；未验证版本会直接禁用内核并在首页/同步状态页显示原因，Hook 失败会在「自动学习」页显示失败名称。
 - 引擎库补丁依赖官方 4.0.2 APK 的固定版本（SHA-256 校验），其他版本需补充 `EngineSpecs` 与补丁偏移。
 - 仅支持 `arm64-v8a`；导入/清除/重启依赖 root（libsu）。
 - 引擎与词库归腾讯所有，仓库不包含、不再分发；使用需遵守腾讯条款。

@@ -47,5 +47,9 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
+      - name: Native tests
+        run: ./gradlew :app:testNative --no-daemon
+      - name: Lint
+        run: ./gradlew :app:lintDebug --no-daemon
       - name: Build release APK
         run: ./gradlew :app:assembleRelease --no-daemon

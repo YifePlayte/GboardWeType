@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,6 +62,7 @@ private const val USER_WORD_MAX_LENGTH = 20
 @Composable
 fun PersonalDictionaryPage(identityJson: String, onBack: () -> Unit) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val deviceName = remember { DeviceName.forPairing() }
     val addFailedText = stringResource(R.string.personal_dict_add_failed)
@@ -175,12 +177,12 @@ fun PersonalDictionaryPage(identityJson: String, onBack: () -> Unit) {
                             if (editorSaving) return@TextButton
                             val value = editorInput.trim()
                             val errorMessage = when {
-                                value.isEmpty() -> context.getString(R.string.personal_dict_error_empty)
+                                value.isEmpty() -> resources.getString(R.string.personal_dict_error_empty)
                                 value.length > USER_WORD_MAX_LENGTH -> lengthTip
                                 words.any {
                                     it.word == value && it.word != target?.word
-                                } -> context.getString(R.string.personal_dict_error_exists)
-                                target == null && words.size >= capacity -> context.getString(
+                                } -> resources.getString(R.string.personal_dict_error_exists)
+                                target == null && words.size >= capacity -> resources.getString(
                                     R.string.personal_dict_error_limit,
                                     capacity,
                                 )

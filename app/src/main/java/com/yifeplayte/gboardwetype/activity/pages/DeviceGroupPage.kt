@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -65,6 +66,7 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 @Composable
 fun DeviceGroupPage(identityJson: String, onBack: () -> Unit) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val deviceName = remember { DeviceName.forPairing() }
     val pairDoneTemplate = stringResource(R.string.wechat_pair_done)
@@ -354,7 +356,7 @@ fun DeviceGroupPage(identityJson: String, onBack: () -> Unit) {
                             if (linkBusy || linkCode.length != 6) return@TextButton
                             val ownCode = DeviceGroupSync.matchCode?.code
                             if (!ownCode.isNullOrBlank() && ownCode == linkCode) {
-                                linkError = context.getString(R.string.device_group_match_code_self_error)
+                                linkError = resources.getString(R.string.device_group_match_code_self_error)
                                 return@TextButton
                             }
                             linkBusy = true

@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -111,6 +112,7 @@ internal suspend fun fetchAllCommonPhrases(context: android.content.Context): Li
 @Composable
 fun CommonPhrasesPage(onBack: () -> Unit) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val offlineText = stringResource(R.string.common_phrases_offline)
     val deleteFailedText = stringResource(R.string.common_phrases_delete_failed)
@@ -269,21 +271,21 @@ fun CommonPhrasesPage(onBack: () -> Unit) {
                             val content = contentState.text.toString().trim()
                             val rawCode = codeState.text.toString().replace("\n", "").trim()
                             val errorMessage = when {
-                                content.isEmpty() -> context.getString(R.string.common_phrases_error_empty)
+                                content.isEmpty() -> resources.getString(R.string.common_phrases_error_empty)
                                 content.length > COMMON_PHRASE_MAX_LENGTH ->
-                                    context.getString(R.string.common_phrases_error_length)
+                                    resources.getString(R.string.common_phrases_error_length)
                                 target == null && items.size >= COMMON_PHRASE_MAX_COUNT ->
-                                    context.getString(
+                                    resources.getString(
                                         R.string.common_phrases_error_limit,
                                         COMMON_PHRASE_MAX_COUNT,
                                     )
                                 items.any {
                                     it.id != target?.id && it.words.trim() == content
-                                } -> context.getString(R.string.common_phrases_error_duplicate)
+                                } -> resources.getString(R.string.common_phrases_error_duplicate)
                                 rawCode.isNotEmpty() && rawCode.length < 2 ->
-                                    context.getString(R.string.common_phrases_error_code_short)
+                                    resources.getString(R.string.common_phrases_error_code_short)
                                 rawCode.length > COMMON_PHRASE_MAX_KEY_LENGTH ->
-                                    context.getString(R.string.common_phrases_error_length)
+                                    resources.getString(R.string.common_phrases_error_length)
                                 else -> ""
                             }
                             if (errorMessage.isNotEmpty()) {

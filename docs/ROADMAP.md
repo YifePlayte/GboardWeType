@@ -39,9 +39,9 @@
 
 ## Phase 4：构建、发布与文档
 
-- [ ] **版本/构建**：`versionCode` 改为可复现且不冲突方案（如 git 提交数或日期+序号）；依赖改 version catalog，加依赖校验/锁定；补 lint/detekt/ktlint 门禁。
-- [ ] **部署脚本**：`deploy_test_device.sh` 标记仅测试用，避免误操作正式设备；参数化设备地址。
-- [ ] **文档整理**：`PLAN.md`/`ENGINE_CONTRACT.md` 拆为当前文档与历史归档；新增 `ENGINE_UPGRADE.md` 升级检查清单；README/ARCHITECTURE 持续同步。
+- [x] **版本/构建**：`versionCode = 30000000 + git 提交数`、`versionName = <提交日期>.<提交数>`（高于旧时间戳方案且可复现）；依赖迁入 `gradle/libs.versions.toml`，启用 `app/gradle.lockfile` 与 `gradle/verification-metadata.xml`；`:app:lintDebug` 修复 13 个 Compose LocalResources 错误并接入 `:app:check` 与 CI 模板（未引入 detekt/ktlint 插件）。
+- [x] **部署脚本**：`scripts/deploy_test_device.sh` 标记 TEST-ONLY，默认目标 `DEVICE_SERIAL=<TEST_DEVICE_SERIAL>`（可覆盖，可选 `ADB_SERVER_PORT`），需 `CONFIRM_TEST_DEVICE=1` 才执行框架重启/配置修改。
+- [x] **文档整理**：`PLAN.md`/`ENGINE_CONTRACT.md` 归档到 `docs/history/`；新增 `docs/ENGINE_UPGRADE.md`；README/ARCHITECTURE 同步当前 RootShell/PrivilegedFs、运行诊断、测试/构建与兼容层。
 
 ## 建议执行顺序
 
@@ -53,6 +53,6 @@
 
 ## 需要确认的点
 
-- 许可证选择（推荐 GPL-3.0）。
-- 剪贴板发送端测试使用临时身份/独立测试组方案是否接受。
+- 许可证已采用 GPL-3.0。
+- 剪贴板发送端已用现有设备组完成真机验证（测试图片可能短时同步到 设备B）。
 - 外部 Git bundle 是否在首个正式签名 release 后删除。
