@@ -12,6 +12,15 @@ import kotlin.concurrent.Volatile
  * UI hooks and engine feeding stay in the kernel.
  */
 internal class WeTypeShellState {
+    enum class DropLastOutcome {
+        SEPARATOR_REMOVED,
+        SEGMENT_UNDONE,
+        HINT_UNDONE,
+        INPUT_TRIMMED,
+        RESYNCED,
+        MISMATCH,
+    }
+
     val buffer = StringBuilder()
     val segments = ArrayList<ShellSegment>()
     val fed = StringBuilder()
@@ -61,4 +70,71 @@ internal class WeTypeShellState {
 
     fun hasComposition(): Boolean =
         buffer.isNotEmpty() || pending > 0 || segments.isNotEmpty()
+
+    /**
+     * Mirrors the engine's `drop_last` result into the local composition state.
+     * The engine reports which edit-stack operation it actually popped via
+     * [input], so the adapter reconciles separators, converted segments, hint
+     * edits, a single trailing key or a rewritten pending input accordingly.
+     */
+    fun applyDropLast(
+        input: String,
+        beforeFed: String,
+        lastSegment: ShellSegment?,
+        trailingSeparator: Boolean,
+    ): DropLastOutcome {
+        fun matches(expected: String): Boolean =
+            if (t9) input.length == expected.length else input == expected
+        return when {
+            trailingSeparator -> {
+                if (buffer.isNotEmpty()) {
+                    val last = buffer.last()
+                    val fedChar = if (t9) last in '2'..'9' else last in 'a'..'z'
+                    if (!fedChar) buffer.setLength(buffer.length - 1)
+                }
+                DropLastOutcome.SEPARATOR_REMOVED
+            }
+            lastSegment != null && matches(lastSegment.fed + beforeFed) -> {
+                segments.removeAt(segments.lastIndex)
+                buffer.insert(0, lastSegment.raw)
+                fed.insert(0, lastSegment.fed)
+                DropLastOutcome.SEGMENT_UNDONE
+            }
+            matches(beforeFed) -> DropLastOutcome.HINT_UNDONE
+            beforeFed.isNotEmpty() && matches(beforeFed.dropLast(1)) -> {
+                var idx = buffer.length - 1
+                while (idx >= 0) {
+                    val c = buffer[idx]
+                    val fedChar = if (t9) c in '2'..'9' else c in 'a'..'z'
+                    if (fedChar) {
+                        buffer.deleteCharAt(idx)
+                        break
+                    }
+                    idx--
+                }
+                if (fed.isNotEmpty()) fed.setLength(fed.length - 1)
+                DropLastOutcome.INPUT_TRIMMED
+            }
+            else -> {
+                val synced = if (t9) {
+                    WeTypeShellFormatter.t9DigitsOf(input)
+                } else {
+                    input.filter { it in 'a'..'z' }
+                }
+                if (synced.isNotEmpty()) {
+                    if (t9) {
+                        fed.setLength(0)
+                        fed.append(synced)
+                        buffer.setLength(0)
+                        buffer.append(synced)
+                    } else {
+                        replaceFed(synced)
+                    }
+                    DropLastOutcome.RESYNCED
+                } else {
+                    DropLastOutcome.MISMATCH
+                }
+            }
+        }
+    }
 }

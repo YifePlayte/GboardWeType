@@ -65,12 +65,6 @@ object WeTypeKernel : BaseHook() {
     private const val DOUBLE_SPACE_PERIOD_SWITCH = "enable_double_tap_space"
     private const val DOUBLE_SPACE_PERIOD_MILLIS = 400L
     private const val ASSOCIATION_SWITCH = WeTypeEngineConfig.ASSOCIATION_SWITCH
-    /** WeChat `i0.l1()` only fetches more candidates while fewer than 25 remain. */
-    private const val MORE_MIN_LOADED = 25
-    /** Coalesces WeChat-style background prefetch while the user is typing fast. */
-    private const val PREFETCH_DEBOUNCE_MILLIS = 120L
-    /** Safety bound shared with jinterop.c `MAX_CAND`. */
-    private const val MAX_LOADED_CANDIDATES = 10000
     private const val IDENTITY_KEY = "wechat_identity"
     private const val SNAPSHOT_TOKEN_KEY = EngineProtocol.TOKEN_KEY
     private const val MODULE_PACKAGE = "com.yifeplayte.gboardwetype"
@@ -150,27 +144,8 @@ object WeTypeKernel : BaseHook() {
     @Volatile
     private var associationEpoch = 0
 
-    /** Generation currently waiting for a native MORE response. */
-    @Volatile
-    private var moreLoadingGen = -1
-
-    /** Generation for which the native candidate iterator reported end. */
-    @Volatile
-    private var moreEndedGen = -1
-
-    /** Pending prefetch target while a MORE request is in flight (rapid swipes). */
-    @Volatile
-    private var morePendingPageable = 0
-
-    @Volatile
-    private var morePendingTotal = 0
-
-    @Volatile
-    private var morePendingPrefetch = false
-
-    /** Last page for which this generation already issued a page-turn prefetch. */
-    @Volatile
-    private var lastPagePrefetch = 0
+    /** More-candidates pagination state (generation/end/pending demand). */
+    private val paging = WeTypeCandidatePaging()
 
     /** Page index before `eve.dl`, used to ignore no-op re-applies after append. */
     private val dlOldPage = ThreadLocal<Int>()
@@ -1273,61 +1248,19 @@ object WeTypeKernel : BaseHook() {
                     return@post
                 }
                 val input = dropped.input
-                val seg = lastSegment
-                fun matches(expected: String): Boolean =
-                    if (shell.t9) input.length == expected.length else input == expected
-                when {
-                    trailingSeparator -> {
-                        // 分词键已送引擎（pending input 中的分隔符）；drop_last
-                        // 删除该分隔符后本地也移除末尾的 '，已送字母/数字不变。
-                        if (shell.buffer.isNotEmpty()) {
-                            val last = shell.buffer.last()
-                            val fed = if (shell.t9) last in '2'..'9' else last in 'a'..'z'
-                            if (!fed) shell.buffer.setLength(shell.buffer.length - 1)
-                        }
+                when (shell.applyDropLast(input, beforeFed, lastSegment, trailingSeparator)) {
+                    WeTypeShellState.DropLastOutcome.SEPARATOR_REMOVED ->
                         Log.i("WeType separator removed via drop_last")
-                    }
-                    seg != null && matches(seg.fed + beforeFed) -> {
-                        shell.segments.removeAt(shell.segments.lastIndex)
-                        shell.buffer.insert(0, seg.raw)
-                        shell.fed.insert(0, seg.fed)
-                        Log.i("WeType segment undone via drop_last word=${seg.word}")
-                    }
-                    matches(beforeFed) -> {
+                    WeTypeShellState.DropLastOutcome.SEGMENT_UNDONE ->
+                        Log.i("WeType segment undone via drop_last word=${lastSegment?.word}")
+                    WeTypeShellState.DropLastOutcome.HINT_UNDONE ->
                         Log.i("WeType hint/op undone via drop_last")
-                    }
-                    beforeFed.isNotEmpty() && matches(beforeFed.dropLast(1)) -> {
-                        var idx = shell.buffer.length - 1
-                        while (idx >= 0) {
-                            val c = shell.buffer[idx]
-                            val fed = if (shell.t9) c in '2'..'9' else c in 'a'..'z'
-                            if (fed) {
-                                shell.buffer.deleteCharAt(idx)
-                                break
-                            }
-                            idx--
-                        }
-                        if (shell.fed.isNotEmpty()) shell.fed.setLength(shell.fed.length - 1)
-                    }
-                    else -> {
-                        // Syllable hint undo can change the pending input to a
-                        // different spelling/length (e.g. cesui -> ceshi); trust
-                        // the engine event input and resync the adapter state.
-                        val synced = if (shell.t9) WeTypeShellFormatter.t9DigitsOf(input) else input.filter { it in 'a'..'z' }
-                        if (synced.isNotEmpty()) {
-                            if (shell.t9) {
-                                shell.fed.setLength(0)
-                                shell.fed.append(synced)
-                                shell.buffer.setLength(0)
-                                shell.buffer.append(synced)
-                            } else {
-                                shell.replaceFed(synced)
-                            }
-                            Log.i("WeType state resynced via drop_last input=$input")
-                        } else {
-                            Log.w("WeType backspace state mismatch input=$input fed=$beforeFed")
-                            return@post
-                        }
+                    WeTypeShellState.DropLastOutcome.INPUT_TRIMMED -> Unit
+                    WeTypeShellState.DropLastOutcome.RESYNCED ->
+                        Log.i("WeType state resynced via drop_last input=$input")
+                    WeTypeShellState.DropLastOutcome.MISMATCH -> {
+                        Log.w("WeType backspace state mismatch input=$input fed=$beforeFed")
+                        return@post
                     }
                 }
                 if (shell.buffer.isEmpty() && shell.segments.isEmpty()) {
@@ -1822,11 +1755,7 @@ object WeTypeKernel : BaseHook() {
         val output = lastOutput ?: return
         val consumer = runCatching { consumerField?.get(output) }.getOrNull() ?: return
         val append = consumerMethod ?: return
-        moreEndedGen = -1
-        morePendingPageable = 0
-        morePendingTotal = 0
-        morePendingPrefetch = false
-        lastPagePrefetch = 0
+        paging.resetForNewBatch()
         runCatching {
             asyncList = built
             append.invoke(consumer, built, null, built.size > 6)
@@ -1839,16 +1768,16 @@ object WeTypeKernel : BaseHook() {
         // page for normal keyboards, prefetching one T1(true) batch in the
         // background. Debounce by a short pause and check the generation so
         // rapid typing never spends engine time on a stale input.
-        if (built.size < MORE_MIN_LOADED) {
+        if (built.size < WeTypeCandidatePaging.MORE_MIN_LOADED) {
             val gen = shell.generation.get()
             mainHandler.postDelayed({
                 if (gen == shell.generation.get() &&
-                    moreLoadingGen != gen &&
-                    (shell.batch?.words?.size ?: 0) < MORE_MIN_LOADED
+                    !paging.isLoading(gen) &&
+                    (shell.batch?.words?.size ?: 0) < WeTypeCandidatePaging.MORE_MIN_LOADED
                 ) {
                     requestMoreShellCandidates(prefetch = true)
                 }
-            }, PREFETCH_DEBOUNCE_MILLIS)
+            }, WeTypeCandidatePaging.PREFETCH_DEBOUNCE_MILLIS)
         }
     }
 
@@ -1883,7 +1812,7 @@ object WeTypeKernel : BaseHook() {
                                 // WeChat `l1()` only pulls one normal batch when
                                 // the filtered list has fewer than 25 entries.
                                 val loaded = shell.batch?.words?.size ?: 0
-                                if (loaded < MORE_MIN_LOADED) {
+                                if (loaded < WeTypeCandidatePaging.MORE_MIN_LOADED) {
                                     requestMoreShellCandidates(minTotal = loaded + 1)
                                 }
                             }
@@ -1924,17 +1853,20 @@ object WeTypeKernel : BaseHook() {
                     val page = pageableCurrentPage()
                     // dl() also runs as a no-op re-apply after holder.k(List) and
                     // during resets; only a real user page change should fetch.
-                    if (page <= 0 || page == oldPage || page <= lastPagePrefetch) return@after
+                    if (!paging.shouldPrefetchPage(page, oldPage)) return@after
                     val pageSize = pageablePageSize()
                     mainHandler.post {
                         val gen = shell.generation.get()
-                        if (moreLoadingGen != gen &&
-                            pageableLoadedCount() < (page + 2) * pageSize
+                        if (paging.claimPagePrefetch(
+                                page = page,
+                                loaded = pageableLoadedCount(),
+                                pageSize = pageSize,
+                                gen = gen,
+                            )
                         ) {
                             // One T1(true) batch (26/20/36) per page change keeps
                             // the current page and one page ahead ready; never
                             // cascade to (page+2)*pageSize in a tight loop.
-                            lastPagePrefetch = page
                             requestMoreShellCandidates(prefetch = true)
                         }
                     }
@@ -1990,72 +1922,44 @@ object WeTypeKernel : BaseHook() {
         if (!shell.hasComposition()) return
         val base = shell.batch ?: return
         val gen = shell.generation.get()
-        if (moreEndedGen == gen) return
-        if (minPageable > morePendingPageable) morePendingPageable = minPageable
-        if (minTotal > morePendingTotal) morePendingTotal = minTotal
-        if (prefetch) morePendingPrefetch = true
-        val loaded = base.words.size
-        val needTotal = morePendingTotal > 0 && loaded < morePendingTotal
-        val needPageable = morePendingPageable > 0 && pageableLoadedCount() < morePendingPageable
-        val needPrefetch = morePendingPrefetch
-        if (!needTotal && !needPageable && !needPrefetch) {
-            morePendingTotal = 0
-            morePendingPageable = 0
-            morePendingPrefetch = false
-            return
-        }
-        if (loaded >= MAX_LOADED_CANDIDATES) {
-            morePendingTotal = 0
-            morePendingPageable = 0
-            morePendingPrefetch = false
-            return
-        }
-        if (moreLoadingGen == gen) return
         val daemon = weTypeEngine ?: return
-        moreLoadingGen = gen
-        val prefetchNow = morePendingPrefetch
-        morePendingPrefetch = false
+        val request = paging.beginRequest(
+            gen = gen,
+            loaded = base.words.size,
+            pageableLoaded = pageableLoadedCount(),
+            minTotal = minTotal,
+            minPageable = minPageable,
+            prefetch = prefetch,
+        ) ?: return
         feedExecutor.execute {
             if (gen != shell.generation.get() || !shell.hasComposition()) {
-                mainHandler.post { if (moreLoadingGen == gen) moreLoadingGen = -1 }
+                mainHandler.post { paging.complete(gen) }
                 return@execute
             }
             val more = runCatching {
-                daemon.moreCandidates(0, prefetch = prefetchNow)
+                daemon.moreCandidates(0, prefetch = request.prefetch)
             }.getOrNull()
             mainHandler.post {
                 if (gen != shell.generation.get() || !shell.hasComposition()) {
-                    if (moreLoadingGen == gen) moreLoadingGen = -1
+                    paging.complete(gen)
                     return@post
                 }
                 if (shell.batch !== base) {
-                    if (moreLoadingGen == gen) moreLoadingGen = -1
+                    paging.complete(gen)
                     return@post
                 }
                 if (more == null || more.words.isEmpty()) {
-                    moreEndedGen = gen
-                    morePendingPageable = 0
-                    morePendingTotal = 0
-                    morePendingPrefetch = false
-                    if (moreLoadingGen == gen) moreLoadingGen = -1
+                    paging.markEnded(gen)
                     return@post
                 }
                 val nextIndex = (base.indices.maxOrNull() ?: -1) + 1
                 if (nextIndex >= more.words.size) {
-                    moreEndedGen = gen
-                    morePendingPageable = 0
-                    morePendingTotal = 0
-                    morePendingPrefetch = false
-                    if (moreLoadingGen == gen) moreLoadingGen = -1
+                    paging.markEnded(gen)
                     return@post
                 }
-                val end = more.words.size.coerceAtMost(MAX_LOADED_CANDIDATES)
+                val end = more.words.size.coerceAtMost(WeTypeCandidatePaging.MAX_LOADED_CANDIDATES)
                 if (nextIndex >= end) {
-                    moreEndedGen = gen
-                    morePendingPageable = 0
-                    morePendingTotal = 0
-                    morePendingPrefetch = false
-                    if (moreLoadingGen == gen) moreLoadingGen = -1
+                    paging.markEnded(gen)
                     return@post
                 }
                 val suffix = EngineBatch(
@@ -2095,22 +1999,14 @@ object WeTypeKernel : BaseHook() {
                     }
                 }
                 pushShellSyllables(shell.batch)
-                if (moreLoadingGen == gen) moreLoadingGen = -1
+                paging.complete(gen)
                 val loadedNow = shell.batch?.words?.size ?: 0
-                val pendingTotal = morePendingTotal
-                val pendingPageable = morePendingPageable
-                if (loadedNow < MAX_LOADED_CANDIDATES &&
-                    ((pendingTotal > 0 && loadedNow < pendingTotal) ||
-                        (pendingPageable > 0 && pageableLoadedCount() < pendingPageable))
-                ) {
+                val continuation = paging.continuation(loadedNow, pageableLoadedCount())
+                if (continuation != null) {
                     requestMoreShellCandidates(
-                        minTotal = pendingTotal,
-                        minPageable = pendingPageable,
+                        minTotal = continuation.minTotal,
+                        minPageable = continuation.minPageable,
                     )
-                } else {
-                    morePendingTotal = 0
-                    morePendingPageable = 0
-                    morePendingPrefetch = false
                 }
             }
         }
