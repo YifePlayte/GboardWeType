@@ -15,12 +15,17 @@ import org.json.JSONObject
  * (through root) read the guest file. Runs on a background thread.
  */
 object IdentitySync {
+    @Volatile
+    var lastError: String = ""
+        private set
+
     private fun protocol(json: String): Int = runCatching {
         JSONObject(json).optInt("protocol", 0)
     }.getOrDefault(0)
 
     @Synchronized
     fun sync(): String {
+        lastError = ""
         val prefs = mSP ?: return ""
         val raw = prefs.getString(WeChatPairing.PREF_KEY, "").orEmpty()
         val guest = EngineImport.readGuestIdentity()
@@ -33,16 +38,26 @@ object IdentitySync {
                 guest.orEmpty()
             }
             rawUnified -> {
-                if (guest != raw) EngineImport.writeGuestIdentity(raw)
+                if (guest != raw) {
+                    EngineImport.writeGuestIdentity(raw).onFailure {
+                        lastError = it.message ?: it.javaClass.simpleName
+                    }
+                }
                 raw
             }
             raw.isNotBlank() -> {
-                val migrated = runCatching {
+                val result = runCatching {
                     WeChatPairing.ensureUnifiedIdentity(raw, DeviceName.forPairing())
-                }.getOrNull()
+                }
+                result.onFailure {
+                    lastError = it.message ?: it.javaClass.simpleName
+                }
+                val migrated = result.getOrNull()
                 if (!migrated.isNullOrBlank()) {
                     prefs.put(WeChatPairing.PREF_KEY, migrated)
-                    EngineImport.writeGuestIdentity(migrated)
+                    EngineImport.writeGuestIdentity(migrated).onFailure {
+                        lastError = it.message ?: it.javaClass.simpleName
+                    }
                     migrated
                 } else {
                     raw

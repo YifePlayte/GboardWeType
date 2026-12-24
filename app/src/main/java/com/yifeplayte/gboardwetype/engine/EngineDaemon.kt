@@ -69,6 +69,16 @@ class EngineDaemon(
         )
     }
 
+    /** Reports a critical runtime issue into the guest runtime-status file. */
+    fun reportRuntimeIssue(source: String, message: String, error: Throwable? = null) {
+        RuntimeDiagnostics.reportIssue(baseDir, source, message, error)
+    }
+
+    /** Clears a previously reported runtime issue after recovery. */
+    fun clearRuntimeIssue(source: String) {
+        RuntimeDiagnostics.clearIssue(baseDir, source)
+    }
+
     /** Native candidate-event push sink (set by the Gboard adapter). */
     @Volatile
     override var candidateEventSink: ((input: String, known: Boolean) -> Unit)? = null
@@ -577,7 +587,16 @@ class EngineDaemon(
 
     private fun writeGuestIdentity(json: String) {
         runCatching { File(baseDir, EngineGuest.IDENTITY_NAME).writeText(json) }
-            .onFailure { EngineLog.w("WeType identity save failed", it) }
+            .onSuccess { RuntimeDiagnostics.clearIssue(baseDir, "identity-save") }
+            .onFailure {
+                EngineLog.w("WeType identity save failed", it)
+                RuntimeDiagnostics.reportIssue(
+                    baseDir,
+                    "identity-save",
+                    "identity save failed",
+                    it,
+                )
+            }
     }
 
     /**

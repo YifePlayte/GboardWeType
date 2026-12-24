@@ -479,14 +479,17 @@ object WeTypeKernel : BaseHook() {
                         }
                     }
                 }
-                runCatching {
+                val receiverRegistered = runCatching {
                     context.registerReceiver(
                         receiver,
                         IntentFilter(EngineProtocol.ACTION_REQUEST),
                         Context.RECEIVER_EXPORTED,
                     )
-                }.onFailure { Log.w("WeType engine receiver failed", it) }
-                engineReceiver = receiver
+                }.onFailure {
+                    Log.w("WeType engine receiver failed", it)
+                    cloudRuntime?.reportIssue("bridge", "engine receiver register failed", it)
+                }.isSuccess
+                if (receiverRegistered) engineReceiver = receiver
             }
             executor.execute {
                 if (!runtimeActive) return@execute

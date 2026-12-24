@@ -136,11 +136,63 @@ static void test_queue_stress(void) {
     assert(g_released_count == total);
 }
 
+static void test_command_protocol(void) {
+    int fds[2];
+    assert(pipe(fds) == 0);
+    gwt_embedded = 1;
+    gwt_cmd_fd = fds[0];
+    g_in_len = 0;
+
+    const char *batch = "B nihao\n";
+    assert(write(fds[1], batch, strlen(batch)) == (ssize_t)strlen(batch));
+    assert(cmd_next_is_batch() == 1);
+    char line[64];
+    assert(cmd_read(line, sizeof line, 0) == 1);
+    assert(strcmp(line, "B nihao") == 0);
+
+    const char *partial = "PING\nCA";
+    assert(write(fds[1], partial, strlen(partial)) == (ssize_t)strlen(partial));
+    assert(cmd_read(line, sizeof line, 0) == 1);
+    assert(strcmp(line, "PING") == 0);
+    assert(cmd_next_is_batch() == 0);
+    assert(cmd_read(line, sizeof line, 0) == 0);
+    assert(write(fds[1], "ND\n", 3) == 3);
+    assert(cmd_read(line, sizeof line, 0) == 1);
+    assert(strcmp(line, "CAND") == 0);
+
+    char longline[32];
+    memset(longline, 'x', sizeof longline - 1);
+    longline[sizeof longline - 1] = '\n';
+    assert(write(fds[1], longline, sizeof longline) == (ssize_t)sizeof longline);
+    assert(cmd_read(line, 8, 0) == 1);
+    assert(strlen(line) == 7);
+    assert(strncmp(line, "xxxxxxx", 7) == 0);
+
+    assert(hexv('0') == 0 && hexv('9') == 9 && hexv('a') == 10 &&
+           hexv('F') == 15 && hexv('g') == -1);
+    char *decoded = hex_to_alloc("4142");
+    assert(decoded != NULL && strcmp(decoded, "AB") == 0);
+    free(decoded);
+    decoded = hex_to_alloc("-");
+    assert(decoded != NULL && strcmp(decoded, "") == 0);
+    free(decoded);
+    assert(hex_to_alloc("123") == NULL);
+    assert(hex_to_alloc("zz") == NULL);
+    assert(strcmp(t9_group('2'), "abc") == 0);
+    assert(strcmp(t9_group('9'), "wxyz") == 0);
+    assert(t9_group('1') == NULL);
+
+    close(fds[0]);
+    close(fds[1]);
+    g_in_len = 0;
+}
+
 int main(void) {
     test_line_protocol();
     test_candidate_cache_clear();
     test_queue_overflow();
     test_queue_stress();
-    printf("native tests passed: protocol/cache/queue\n");
+    test_command_protocol();
+    printf("native tests passed: protocol/cache/queue/command\n");
     return 0;
 }

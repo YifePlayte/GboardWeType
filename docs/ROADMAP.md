@@ -47,21 +47,20 @@
 
 ### 5A 静默失败与诊断补齐（优先）
 
-- [ ] **COS 传输失败诊断**：`WeTypeCos` 上传/下载失败写入 `RuntimeDiagnostics`（source `cos`），成功后清除；避免高频重复写盘。
+- [x] **COS 传输失败诊断**：`WeTypeCos` 上传/下载/入队失败写入 `RuntimeDiagnostics`（source `cos`，30 秒节流），成功后清除；`EngineDaemon` 暴露统一 report/clear 入口。
   - 验收：COS 失败不再只有 logcat，同步状态页可看到最近一次失败原因。
-- [ ] **guest 载荷刷新失败提示**：`EngineImport.ensureGuestPayload()` 返回明确结果/原因（无 root、APK 哈希不匹配、本地 meta 缺失等），首页或引擎页提示，不再静默 `false`。
+- [x] **guest 载荷刷新失败提示**：`EngineImport.ensureGuestPayload()` 返回 `GuestPayloadResult`（UpToDate/Refreshed/Failed + 明确原因），Main 收集为启动诊断 `RuntimeIssue` 并在首页状态卡显示（无 root/本地缺失/哈希不匹配/写入失败）。
   - 验收：手动破坏 guest payload/本地 APK 后打开模块能看到具体原因。
-- [ ] **身份/设备组轮询失败可见**：`IdentitySync`、`DeviceGroupSync` 关键失败记录到诊断或页面错误状态，区分一次性网络失败与持续失败。
+- [x] **身份/设备组轮询失败可见**：`IdentitySync.lastError` 汇入首页启动诊断；`DeviceGroupSync.pollError` 在匹配码卡片显示并在成功/清除后清空；`EngineImport.writeGuestIdentity` 返回 `Result` 并回传原因。
   - 验收：断网/服务端错误时设置页有可理解提示，恢复后清除。
-- [ ] **关键 `runCatching` 复核**：逐项标记可忽略（UI 探测/解析兜底）与关键路径（导入、引擎、同步、推送、身份），关键路径统一走诊断入口。
+- [x] **关键 `runCatching` 复核**：复核导入/引擎/同步/推送/身份/桥接路径；补充 engine receiver 注册失败（source `bridge`）与身份保存失败（source `identity-save`）诊断；其余保留的 `runCatching` 为 UI 反射探测、解析兜底或可重试的非关键路径。
   - 验收：不再有“关键失败只写 logcat”的路径。
 
 ### 5B 自动化测试与设备回归
 
 - [ ] **设备回归脚本**：新增参数化脚本（`DEVICE_SERIAL`，默认仅测试设备），覆盖安装、导入/清除路径、MediaStore 写入/清理、剪贴板图片设置与日志断言；不触碰共享设备组。
   - 验收：一条命令可在 设备A 重复执行并输出 PASS/FAIL 与清理结果。
-- [ ] **Native 协议单测**：为 `daemon_protocol.h` 的 `cmd_read`/`cmd_next_is_batch`/行协议解析、`fake_jni_table.h` 的关键字段/方法路径补宿主机 C 测试。
-  - 验收：`:app:testNative` 覆盖命令协议基础分支与异常输入。
+- [x] **Native 协议单测**：`jinterop_test.c` 增加命令协议测试（`cmd_read`/`cmd_next_is_batch` 非阻塞读取、半行/长行截断、`hexv`/`hex_to_alloc`/`t9_group` 边界），`:app:testNative` 覆盖基础分支与异常输入。
 - [ ] **模块 UI 配对端到端**：用临时双身份在 设备A 验证模块设置页首次无身份配对流程，结束后恢复/清理临时身份与设备组。
   - 验收：不依赖宿主机 Python 脚本即可完成首次关联。
 

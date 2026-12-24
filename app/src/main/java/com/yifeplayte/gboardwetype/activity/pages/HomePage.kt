@@ -34,6 +34,7 @@ import com.yifeplayte.gboardwetype.activity.ui.StatusCard
 import com.yifeplayte.gboardwetype.activity.ui.WithServiceReady
 import com.yifeplayte.gboardwetype.engine.EngineImport
 import com.yifeplayte.gboardwetype.engine.EngineRuntimeStatus
+import com.yifeplayte.gboardwetype.engine.RuntimeIssue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.yifeplayte.gboardwetype.utils.SharedPreferences.isModuleActivated
@@ -45,7 +46,10 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 @OptIn(ExperimentalScrollBarApi::class)
 @Composable
-fun HomePage(engineImported: Boolean = true) {
+fun HomePage(
+    engineImported: Boolean = true,
+    startupIssues: List<RuntimeIssue> = emptyList(),
+) {
     val context = LocalContext.current
     val lazyListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -108,7 +112,7 @@ fun HomePage(engineImported: Boolean = true) {
                                 engineImported = engineImported,
                                 hookFailures = runtimeStatus?.hookFailures.orEmpty(),
                                 engineError = runtimeStatus?.engineError.orEmpty(),
-                                issues = runtimeStatus?.issues.orEmpty(),
+                                issues = runtimeStatus?.issues.orEmpty() + startupIssues,
                             )
                         }
                         gboard(

@@ -19,6 +19,12 @@ data class EngineApkMeta(
     val importId: String = "",
 )
 
+sealed interface GuestPayloadResult {
+    data object UpToDate : GuestPayloadResult
+    data object Refreshed : GuestPayloadResult
+    data class Failed(val message: String) : GuestPayloadResult
+}
+
 data class EngineRuntimeStatus(
     val hookFailures: List<String> = emptyList(),
     val engineError: String = "",
@@ -146,13 +152,19 @@ object EngineImport {
      * was extracted by an older module version. Gboard itself cannot read the
      * module's private APK, so this runs from the module UI process via root.
      */
-    fun ensureGuestPayload(context: Context): Boolean {
-        if (!RootShell.isRootAvailable()) return false
+    fun ensureGuestPayload(context: Context): GuestPayloadResult {
+        if (!RootShell.isRootAvailable()) {
+            return GuestPayloadResult.Failed(context.getString(R.string.root_required))
+        }
         val apk = apkFile(context)
         val localMetaFile = metaFile(context)
-        if (!apk.isFile || !localMetaFile.isFile) return false
-        val meta = readMeta(context) ?: return false
-        val rawMeta = runCatching { JSONObject(localMetaFile.readText()) }.getOrNull() ?: return false
+        if (!apk.isFile || !localMetaFile.isFile) {
+            return GuestPayloadResult.Failed(context.getString(R.string.engine_guest_local_missing))
+        }
+        val meta = readMeta(context)
+            ?: return GuestPayloadResult.Failed(context.getString(R.string.engine_guest_local_missing))
+        val rawMeta = runCatching { JSONObject(localMetaFile.readText()) }.getOrNull()
+            ?: return GuestPayloadResult.Failed(context.getString(R.string.engine_guest_local_missing))
         var importId = rawMeta.optString("importId")
         if (importId.isBlank()) {
             importId = System.currentTimeMillis().toString()
@@ -166,16 +178,26 @@ object EngineImport {
         val guestImportId = guestMeta?.let {
             runCatching { JSONObject(it).optString("importId") }.getOrNull()
         }
-        if (guestMarker == expected && guestImportId == importId) return false
+        if (guestMarker == expected && guestImportId == importId) {
+            return GuestPayloadResult.UpToDate
+        }
         val actualSha = runCatching { sha256Of(apk) }.getOrNull()
         if (!actualSha.equals(meta.sha256, ignoreCase = true)) {
             Log.w("GboardWeType", "imported engine APK hash mismatch; re-import required")
-            return false
+            return GuestPayloadResult.Failed(context.getString(R.string.engine_guest_hash_mismatch))
         }
-        pushToGboardGuest(context, apk, metaJson)
-        mSP.put(EngineGuest.PREF_IMPORTED, true)
-        HostRestart.restartGboard()
-        return true
+        return runCatching {
+            pushToGboardGuest(context, apk, metaJson)
+            mSP.put(EngineGuest.PREF_IMPORTED, true)
+            HostRestart.restartGboard()
+            GuestPayloadResult.Refreshed
+        }.getOrElse { error ->
+            Log.w("GboardWeType", "guest payload refresh failed", error)
+            GuestPayloadResult.Failed(
+                error.message?.takeIf { it.isNotBlank() }
+                    ?: context.getString(R.string.engine_import_write_failed, error.javaClass.simpleName)
+            )
+        }
     }
 
     private fun sha256Of(file: File): String {
@@ -212,13 +234,13 @@ object EngineImport {
     }.getOrNull()
 
     /** Pushes a unified identity into the Gboard guest dir (used during UI sync). */
-    fun writeGuestIdentity(json: String) {
+    fun writeGuestIdentity(json: String): Result<Unit> {
         val result = PrivilegedFs.writeGuestText(EngineGuest.IDENTITY_NAME, json)
         if (!result.isSuccess) {
-            Log.w(
-                "GboardWeType",
-                "identity write failed: ${result.errorSummary()}",
-            )
+            val message = result.errorSummary()
+            Log.w("GboardWeType", "identity write failed: $message")
+            return Result.failure(java.io.IOException(message))
         }
+        return Result.success(Unit)
     }
 }

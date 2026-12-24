@@ -77,6 +77,8 @@
     <string name="engine_import_success">导入成功：%1$s</string>
     <string name="root_required">需要 root 权限才能读写 Gboard 数据目录</string>
     <string name="engine_clear_failed">清理 Gboard 引擎数据失败：%1$s</string>
+    <string name="engine_guest_local_missing">本地导入信息缺失，请重新导入官方 APK</string>
+    <string name="engine_guest_hash_mismatch">本地导入 APK 哈希不匹配，请重新导入官方 APK</string>
     <string name="engine_import_failed">导入失败：%1$s</string>
     <string name="engine_import_unreadable">无法读取所选文件</string>
     <string name="engine_import_unsupported">不是受支持的微信输入法 APK</string>

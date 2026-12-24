@@ -62,6 +62,10 @@ object DeviceGroupSync {
     var error by mutableStateOf("")
         private set
 
+    /** Last match-code poll failure; cleared after a successful poll or clear. */
+    var pollError by mutableStateOf("")
+        private set
+
     /** Identity used for the group commands; set before creating a code. */
     @Volatile
     private var identityJson: String = ""
@@ -149,6 +153,7 @@ object DeviceGroupSync {
         reconfirm = null
         handledBindId = ""
         lastPollError = ""
+        pollError = ""
     }
 
     private fun startPolling() {
@@ -174,9 +179,13 @@ object DeviceGroupSync {
                         }
                         if (message != lastPollError) {
                             lastPollError = message
+                            pollError = message
                             Log.w("GboardWeType", "match code poll failed: $message", error)
                         }
-                    }.onSuccess { lastPollError = "" }
+                    }.onSuccess {
+                        lastPollError = ""
+                        pollError = ""
+                    }
                     when (val decision = decideMatchCodeStatus(result.getOrNull(), handledBindId)) {
                         MatchCodeDecision.None -> Unit
                         // 2 = the code is gone on the server side.

@@ -79,6 +79,8 @@
     <string name="engine_import_success">Imported: %1$s</string>
     <string name="root_required">Root access is required to read or write Gboard\'s data directory</string>
     <string name="engine_clear_failed">Failed to clear Gboard engine data: %1$s</string>
+    <string name="engine_guest_local_missing">Imported APK metadata is missing; re-import the official APK</string>
+    <string name="engine_guest_hash_mismatch">Imported APK hash mismatch; re-import the official APK</string>
     <string name="engine_import_failed">Import failed: %1$s</string>
     <string name="engine_import_unreadable">Unable to read the selected file</string>
     <string name="engine_import_unsupported">Not a supported WeType APK</string>

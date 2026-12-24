@@ -7,13 +7,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import com.yifeplayte.gboardwetype.activity.ui.rememberServiceReady
 import com.yifeplayte.gboardwetype.engine.EngineImport
+import com.yifeplayte.gboardwetype.engine.GuestPayloadResult
+import com.yifeplayte.gboardwetype.engine.RuntimeIssue
 import com.yifeplayte.gboardwetype.utils.IdentitySync
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -61,12 +65,32 @@ fun Main() {
         }
         val engineImported = remember { mutableStateOf(EngineImport.readMeta(context) != null) }
         val serviceReady = rememberServiceReady()
-        LaunchedEffect(serviceReady) {
-            if (serviceReady) {
-                withContext(Dispatchers.IO) {
-                    runCatching { IdentitySync.sync() }
-                    runCatching { EngineImport.ensureGuestPayload(context) }
+        var startupIssues by remember { mutableStateOf<List<RuntimeIssue>>(emptyList()) }
+        LaunchedEffect(serviceReady, engineImported.value) {
+            if (!serviceReady) {
+                startupIssues = emptyList()
+                return@LaunchedEffect
+            }
+            startupIssues = withContext(Dispatchers.IO) {
+                val issues = ArrayList<RuntimeIssue>()
+                runCatching { IdentitySync.sync() }.onFailure {
+                    issues.add(RuntimeIssue("identity", it.message ?: it.javaClass.simpleName))
                 }
+                IdentitySync.lastError.takeIf { it.isNotBlank() }?.let { message ->
+                    if (issues.none { it.source == "identity" && it.message == message }) {
+                        issues.add(RuntimeIssue("identity", message))
+                    }
+                }
+                if (engineImported.value) {
+                    val result = runCatching { EngineImport.ensureGuestPayload(context) }
+                        .getOrElse {
+                            GuestPayloadResult.Failed(it.message ?: it.javaClass.simpleName)
+                        }
+                    if (result is GuestPayloadResult.Failed) {
+                        issues.add(RuntimeIssue("import", result.message))
+                    }
+                }
+                issues.toList()
             }
         }
         val backStack = remember { navBackStackOf(HomeRoute) }
@@ -91,7 +115,10 @@ fun Main() {
                 ),
             ) {
                 entry<HomeRoute> {
-                    HomePage(engineImported = engineImported.value)
+                    HomePage(
+                        engineImported = engineImported.value,
+                        startupIssues = startupIssues,
+                    )
                 }
                 entry<CloudRoute> { route ->
                     when (route.page) {

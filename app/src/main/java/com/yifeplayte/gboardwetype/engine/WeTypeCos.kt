@@ -21,11 +21,14 @@ object WeTypeCos {
     private const val TAG = "GboardWeType"
     private const val CONNECT_TIMEOUT = 15_000
     private const val READ_TIMEOUT = 60_000
+    private const val ISSUE_THROTTLE_MS = 30_000L
 
     @Volatile
     private var daemon: EngineDaemon? = null
     @Volatile
     private var executor: ExecutorService? = null
+    @Volatile
+    private var lastFailureReportAt = 0L
 
     private fun createExecutor(): ExecutorService =
         Executors.newSingleThreadExecutor { runnable ->
@@ -59,8 +62,16 @@ object WeTypeCos {
         }.onFailure {
             if (it !is RejectedExecutionException) {
                 Log.w(TAG, "cos job=$job enqueue failed", it)
+                reportFailure(target, "cos job=$job enqueue failed", it)
             }
         }
+    }
+
+    private fun reportFailure(daemon: EngineDaemon, message: String, error: Throwable? = null) {
+        val now = System.currentTimeMillis()
+        if (now - lastFailureReportAt < ISSUE_THROTTLE_MS) return
+        lastFailureReportAt = now
+        runCatching { daemon.reportRuntimeIssue("cos", message, error) }
     }
 
     private fun run(
@@ -103,6 +114,13 @@ object WeTypeCos {
         } catch (t: Throwable) {
             Log.w(TAG, "cos ${if (upload) "upload" else "download"} job=$job failed", t)
             code = -1
+        }
+        val kind = if (upload) "upload" else "download"
+        if (code == 0) {
+            lastFailureReportAt = 0L
+            runCatching { daemon.clearRuntimeIssue("cos") }
+        } else {
+            reportFailure(daemon, "cos $kind job=$job failed code=$code")
         }
         runCatching { daemon.cosCompleted(job, code) }
     }

@@ -162,6 +162,7 @@ fun DeviceGroupPage(identityJson: String, onBack: () -> Unit) {
     val reconfirm = DeviceGroupSync.reconfirm
     val matchBusy = DeviceGroupSync.busy
     val matchError = DeviceGroupSync.error
+    val pollError = DeviceGroupSync.pollError
 
     val unknownDeviceName = stringResource(R.string.device_group_unknown_device)
     val displayName: (WeChatPairing.Device) -> String = { device ->
@@ -632,9 +633,10 @@ fun DeviceGroupPage(identityJson: String, onBack: () -> Unit) {
                                     onClick = { DeviceGroupSync.cancel() },
                                 )
                             }
-                            if (matchError.isNotEmpty()) {
+                            val shownMatchError = matchError.ifBlank { pollError }
+                            if (shownMatchError.isNotEmpty()) {
                                 Text(
-                                    text = matchError,
+                                    text = shownMatchError,
                                     fontSize = 12.sp,
                                     color = MiuixTheme.colorScheme.onBackgroundVariant,
                                 )
