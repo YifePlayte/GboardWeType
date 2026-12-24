@@ -3,6 +3,7 @@ package com.yifeplayte.gboardwetype.hook.hooks.singlepackage.gboard
 import com.yifeplayte.gboardwetype.engine.EngineBatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -126,5 +127,86 @@ class WeTypeShellStateTest {
         )
         assertEquals("ni", shell.buffer.toString())
         assertEquals("ni", shell.fed.toString())
+    }
+
+    @Test
+    fun plansCommitModesAndUpdatesState() {
+        val shell = WeTypeShellState()
+        assertNull(
+            shell.planCommit(
+                selectIndices = emptyMap(),
+                selectCovers = emptyMap(),
+            )
+        )
+
+        shell.segments.add(ShellSegment("测试", "ce'shi", "ceshi"))
+        val finish = shell.planCommit()
+        assertEquals(WeTypeShellState.CommitKind.FINISH_ONLY, finish!!.kind)
+        assertEquals("测试", finish.text)
+        assertEquals(-1, finish.index)
+        assertTrue(shell.segments.isEmpty())
+        assertEquals("", shell.committedText())
+
+        shell.buffer.append("nihao")
+        shell.fed.append("nihao")
+        shell.batch = EngineBatch(1, listOf(7), listOf("你好"), pinyin = "ni hao", covers = listOf(5))
+        val full = shell.planCommit()
+        assertEquals(WeTypeShellState.CommitKind.FULL, full!!.kind)
+        assertEquals("你好", full.word)
+        assertEquals(7, full.index)
+        assertEquals("你好", full.text)
+        assertEquals("", shell.buffer.toString())
+        assertEquals("", shell.fed.toString())
+        assertNull(shell.batch)
+
+        shell.buffer.append("nihao")
+        shell.fed.append("nihao")
+        shell.batch = EngineBatch(1, listOf(3), listOf("你"), pinyin = "ni hao", covers = listOf(2))
+        val partial = shell.planCommit()
+        assertEquals(WeTypeShellState.CommitKind.PARTIAL, partial!!.kind)
+        assertEquals("你", partial.word)
+        assertEquals(3, partial.index)
+        assertEquals("hao", partial.restFed)
+        assertEquals("你hao", partial.display)
+        assertEquals(1, shell.segments.size)
+        assertEquals(ShellSegment("你", "ni", "ni"), shell.segments.single())
+        assertEquals("hao", shell.buffer.toString())
+        assertEquals("hao", shell.fed.toString())
+        assertNull(shell.batch)
+
+        shell.buffer.setLength(0)
+        shell.fed.setLength(0)
+        shell.buffer.append("nihao")
+        shell.fed.append("nihao")
+        val override = shell.planCommit(
+            wordOverride = "拟好",
+            indexOverride = 9,
+            selectIndices = emptyMap(),
+            selectCovers = mapOf("拟好" to 2),
+        )
+        assertEquals(WeTypeShellState.CommitKind.PARTIAL, override!!.kind)
+        assertEquals(9, override.index)
+        assertEquals("你拟好hao", shell.display())
+    }
+
+    @Test
+    fun buildsRawCommitTextAndClearsComposition() {
+        val shell = WeTypeShellState()
+        shell.segments.add(ShellSegment("测试", "ce'shi", "ceshi"))
+        shell.buffer.append("ni'hao")
+        shell.fed.append("nihao")
+        shell.t9 = false
+        assertEquals("测试nihao", shell.rawCommitText())
+        val gen = shell.generation.get()
+        shell.clearComposition()
+        assertEquals(gen + 1, shell.generation.get())
+        assertFalse(shell.hasComposition())
+        assertEquals("", shell.rawCommitText())
+
+        shell.t9 = true
+        shell.buffer.append("64")
+        shell.fed.append("64")
+        shell.batch = EngineBatch(1, listOf(0), listOf("你"), pinyin = "ni")
+        assertEquals("ni", shell.rawCommitText())
     }
 }

@@ -12,6 +12,17 @@ import kotlin.concurrent.Volatile
  * UI hooks and engine feeding stay in the kernel.
  */
 internal class WeTypeShellState {
+    enum class CommitKind { FINISH_ONLY, PARTIAL, FULL }
+
+    data class CommitPlan(
+        val kind: CommitKind,
+        val word: String,
+        val index: Int,
+        val text: String,
+        val restFed: String = "",
+        val display: String = "",
+    )
+
     enum class DropLastOutcome {
         SEPARATOR_REMOVED,
         SEGMENT_UNDONE,
@@ -70,6 +81,90 @@ internal class WeTypeShellState {
 
     fun hasComposition(): Boolean =
         buffer.isNotEmpty() || pending > 0 || segments.isNotEmpty()
+
+
+    /** Clears all composition buffers and advances the generation guard. */
+    fun clearComposition() {
+        generation.incrementAndGet()
+        buffer.setLength(0)
+        fed.setLength(0)
+        segments.clear()
+        batch = null
+    }
+
+    /** Raw text committed by Enter while pinyin composition is pending. */
+    fun rawCommitText(): String {
+        val pendingRaw = if (t9) {
+            pendingDisplay().filter { it in 'a'..'z' || it in 'A'..'Z' }
+        } else {
+            buffer.filter { it in 'a'..'z' || it in 'A'..'Z' }
+        }
+        return committedText() + pendingRaw
+    }
+
+    /**
+     * Applies a candidate/segment commit to the local composition state and
+     * returns what the kernel should do with the editor and engine. Selection
+     * lookup and partial-segment conversion stay pure so the Gboard hook only
+     * handles InputConnection/UI side effects.
+     */
+    fun planCommit(
+        wordOverride: String? = null,
+        indexOverride: Int? = null,
+        selectIndices: Map<String, Int> = emptyMap(),
+        selectCovers: Map<String, Int> = emptyMap(),
+    ): CommitPlan? {
+        val fedLen = fed.length
+        val word: String
+        val index: Int
+        val cover: Int
+        if (wordOverride != null) {
+            word = wordOverride
+            index = indexOverride ?: selectIndices[word] ?: 0
+            cover = selectCovers[word] ?: fedLen
+        } else {
+            val current = batch
+            if (fedLen == 0 || current == null) {
+                val text = committedText()
+                if (text.isEmpty()) return null
+                generation.incrementAndGet()
+                segments.clear()
+                buffer.setLength(0)
+                fed.setLength(0)
+                batch = null
+                return CommitPlan(CommitKind.FINISH_ONLY, "", -1, text)
+            }
+            val pick = 0
+            word = current.words.getOrNull(pick) ?: return null
+            index = current.indices.getOrNull(pick) ?: pick
+            cover = current.covers.getOrNull(pick) ?: fedLen
+        }
+        generation.incrementAndGet()
+        if (cover in 1 until fedLen) {
+            segments.add(ShellSegment(word, covered(cover), fed.substring(0, cover)))
+            val restFed = fed.substring(cover)
+            val rest = remaining(cover)
+            buffer.setLength(0)
+            buffer.append(rest)
+            fed.setLength(0)
+            fed.append(restFed)
+            batch = null
+            return CommitPlan(
+                kind = CommitKind.PARTIAL,
+                word = word,
+                index = index,
+                text = "",
+                restFed = restFed,
+                display = display(),
+            )
+        }
+        val text = committedText() + word
+        segments.clear()
+        buffer.setLength(0)
+        fed.setLength(0)
+        batch = null
+        return CommitPlan(CommitKind.FULL, word, index, text)
+    }
 
     /**
      * Mirrors the engine's `drop_last` result into the local composition state.

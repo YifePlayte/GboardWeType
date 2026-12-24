@@ -1010,77 +1010,73 @@ object WeTypeKernel : BaseHook() {
             Log.i("WeType hardware keyboard mode")
         }
         if (softKey.code != android.view.KeyEvent.KEYCODE_SPACE) lastSpaceTapAt = 0L
-        return when {
-        softKey.code in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9 &&
-            (softKey.intention != "DECODE" || softKey.physical) -> {
-            // 数字页/符号页的数字键：intention 为空（T9 键为 DECODE）。
-            // 有组合时先提交候选再插入字面数字，否则交给 Gboard 原生插入。
-            val text = softKey.data as? String ?: return false
-            if (text.isEmpty()) return false
-            if (!shell.hasComposition()) return false
-            postAfterFeeds {
-                commitShell(true)
-                runCatching {
-                    imeService?.currentInputConnection?.commitText(text, 1)
+        val command = WeTypeKeyRouter.route(
+            softKey,
+            WeTypeKeyActions(
+                readingTextSelect = refs.actions["READING_TEXT_SELECT"],
+                plainText = refs.actions["PLAIN_TEXT"],
+                alphabet = refs.actions["ALPHABET"],
+            ),
+            shell.hasComposition(),
+        ) ?: return false
+        return when (command) {
+            is WeTypeKeyCommand.CommitThenInsert -> {
+                val text = if (command.mapPunctuation) {
+                    refs.punctuation.convert(command.text)
+                } else {
+                    command.text
                 }
+                postAfterFeeds {
+                    commitShell(true)
+                    runCatching {
+                        imeService?.currentInputConnection?.commitText(text, 1)
+                    }
+                }
+                true
             }
-            true
-        }
-        // Uppercase letters (Shift/大写 or Caps Lock) are literal English
-        // text, never pinyin: WeType's process_input only accepts lowercase
-        // [a-z] (and Gboard's own Chinese decoder rejects uppercase from the
-        // HMM input as well, e.g. AbstractHmmPinyinDecodeProcessor.n). Commit
-        // the pending composition first, then insert the uppercase character.
-        softKey.code in android.view.KeyEvent.KEYCODE_A..android.view.KeyEvent.KEYCODE_Z &&
-            softKey.text?.firstOrNull()?.let { it in 'A'..'Z' } == true -> {
-            val text = softKey.text
-            postAfterFeeds {
-                val committed = shell.hasComposition()
-                if (committed) commitShell(true)
-                runCatching {
-                    imeService?.currentInputConnection?.commitText(text, 1)
+            is WeTypeKeyCommand.UppercaseLiteral -> {
+                val text = command.text
+                postAfterFeeds {
+                    val committed = shell.hasComposition()
+                    if (committed) commitShell(true)
+                    runCatching {
+                        imeService?.currentInputConnection?.commitText(text, 1)
+                    }
+                    if (associationVisible) clearAssociations()
+                    clearLocalState()
+                    val inputContext = captureInputContext(0)
+                    if (committed) {
+                        // commitShell() captured the context before the uppercase
+                        // character; refresh it so association/select sees the A.
+                        pendingCommitContext = inputContext
+                    } else if (inputContext != null) {
+                        feedExecutor.execute { engine?.setInputContext(inputContext) }
+                    }
                 }
-                if (associationVisible) clearAssociations()
-                clearLocalState()
-                val inputContext = captureInputContext(0)
-                if (committed) {
-                    // commitShell() captured the context before the uppercase
-                    // character; refresh it so association/select sees the A.
-                    pendingCommitContext = inputContext
-                } else if (inputContext != null) {
-                    feedExecutor.execute { engine?.setInputContext(inputContext) }
-                }
+                true
             }
-            true
-        }
-        softKey.code in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9 ||
-            softKey.code in android.view.KeyEvent.KEYCODE_A..android.view.KeyEvent.KEYCODE_Z -> {
-            shell.pending++
-            postShellMain {
-                try {
-                    appendShellKey(softKey)
-                } finally {
-                    if (shell.pending > 0) shell.pending--
+            is WeTypeKeyCommand.AppendKey -> {
+                shell.pending++
+                postShellMain {
+                    try {
+                        appendShellKey(command.softKey)
+                    } finally {
+                        if (shell.pending > 0) shell.pending--
+                    }
                 }
+                true
             }
-            true
-        }
-        softKey.code == android.view.KeyEvent.KEYCODE_SPACE -> {
-            if (shell.hasComposition()) {
+            WeTypeKeyCommand.CommitComposition -> {
                 lastSpaceTapAt = 0L
                 postAfterFeeds { commitShell(true) }
                 true
-            } else if (handleDoubleSpacePeriod()) {
-                true
-            } else {
-                false
             }
-        }
-        softKey.code == android.view.KeyEvent.KEYCODE_DEL -> {
-            if (shell.hasComposition()) {
+            WeTypeKeyCommand.Space -> handleDoubleSpacePeriod()
+            WeTypeKeyCommand.BackspaceComposition -> {
                 postShellMain { backspaceShell() }
                 true
-            } else {
+            }
+            WeTypeKeyCommand.DeleteNoComposition -> {
                 // 无组合输入且联想条确实可见时，第一次删除只隐藏联想并恢复
                 // Gboard 工具栏，不删除编辑器文本；若联想条不可见（状态遗留）
                 // 则不拦截这次删除，直接交给 Gboard 删除文本。
@@ -1101,42 +1097,15 @@ object WeTypeKernel : BaseHook() {
                     false
                 }
             }
-        }
-        softKey.code == android.view.KeyEvent.KEYCODE_ENTER ||
-            softKey.code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-            // 回车：组合中的拼音未选词时，直接把原始字母串上屏（官方行为），
-            // 不提交候选，也不把回车本身再交给编辑器。
-            if (shell.hasComposition()) {
+            WeTypeKeyCommand.CommitRaw -> {
                 postAfterFeeds { commitShellRaw() }
                 true
-            } else {
-                false
             }
-        }
-        softKey.code == refs.actions["READING_TEXT_SELECT"] -> {
-            val candidate = softKey.data ?: return false
-            return handleReadingCandidate(candidate)
-        }
-        softKey.code == refs.actions["PLAIN_TEXT"] || softKey.code == refs.actions["ALPHABET"] -> {
-            val text = softKey.data as? String ?: return false
-            if (text.isEmpty() || !shell.hasComposition()) return false
-            val mapped = refs.punctuation.convert(text)
-            postAfterFeeds {
-                commitShell(true)
-                runCatching {
-                    imeService?.currentInputConnection?.commitText(mapped, 1)
-                }
+            is WeTypeKeyCommand.ReadingCandidate -> handleReadingCandidate(command.candidate)
+            WeTypeKeyCommand.AppendSeparator -> {
+                postShellSeparator()
+                true
             }
-            true
-        }
-        softKey.code == android.view.KeyEvent.KEYCODE_APOSTROPHE && shell.hasComposition() -> {
-            // Gboard 中文在组合中把 Shift 键换成「分词」键（KEYCODE_APOSTROPHE）。
-            // 26 键/9 键都向引擎发送官方 process_input "u '"，让引擎按分词边界
-            // 重新切分（如 xi'an → 西安，而不是 xian → 先）；组合串保留 ' 显示。
-            postShellSeparator()
-            true
-        }
-        else -> false
         }
     }
 
@@ -1706,11 +1675,8 @@ object WeTypeKernel : BaseHook() {
     }
 
     private fun resetShellEmpty() {
-        shell.buffer.setLength(0)
-        shell.fed.setLength(0)
-        shell.batch = null
+        shell.clearComposition()
         associationVisible = false
-        shell.generation.incrementAndGet()
         setShellComposing(shell.display())
         clearEditorComposing()
         pushShellSyllables(null)
@@ -2040,105 +2006,65 @@ object WeTypeKernel : BaseHook() {
     ) {
         val connection = imeService?.currentInputConnection ?: return
         pendingCommitContext = null
-        val fedLen = shell.fed.length
-        val word: String
-        val index: Int
-        val cover: Int
-        if (wordOverride != null) {
-            word = wordOverride
-            index = indexOverride ?: selectIndices[word] ?: 0
-            cover = selectCovers[word] ?: fedLen
-        } else {
-            val batch = shell.batch
-            if (fedLen == 0 || batch == null) {
+        val plan = shell.planCommit(
+            wordOverride = wordOverride,
+            indexOverride = indexOverride,
+            selectIndices = selectIndices,
+            selectCovers = selectCovers,
+        ) ?: return
+        when (plan.kind) {
+            WeTypeShellState.CommitKind.FINISH_ONLY -> {
                 // Nothing pending, only converted segments: finish the composition.
-                val text = shell.committedText()
-                if (text.isEmpty()) return
-                shell.generation.incrementAndGet()
                 if (withComposition) {
-                    connection.setComposingText(text, 1)
+                    connection.setComposingText(plan.text, 1)
                     connection.finishComposingText()
                 } else {
-                    connection.commitText(text, 1)
+                    connection.commitText(plan.text, 1)
                 }
-                shell.segments.clear()
                 setShellComposing("")
                 pushShellSyllables(null)
-                shell.buffer.setLength(0)
-                shell.fed.setLength(0)
-                shell.batch = null
                 clearAssociations()
                 clearLocalState()
                 pendingCommitContext = captureInputContext(0)
                 pendingCommit = PendingCommit("", -1)
-                return
             }
-            // Space/punctuation commit path: WeType's ImeKeyboardActionListener
-            // CommitSelf branch (key/d.java K -> g -> i0.s2 -> C2055y0) takes
-            // C3174q.n0(mCandidateList) == list.get(0), i.e. always the top
-            // candidate, with the key text as suffix. Candidate.most_likely_type
-            // is measured 0 on local candidates (probe: cand#0 mlt=0 kind=128
-            // cover=1 .. cand#N) and the client never consults it on this path,
-            // so commit index 0.
-            val pick = 0
-            word = batch.words.getOrNull(pick) ?: return
-            index = batch.indices.getOrNull(pick) ?: pick
-            cover = batch.covers.getOrNull(pick) ?: fedLen
+            WeTypeShellState.CommitKind.PARTIAL -> {
+                // Gboard's decoded-segment model: the chosen word stays inside the
+                // composition (shown before the remaining pinyin) until the whole
+                // input is resolved; nothing is committed to the editor yet.
+                associationVisible = false
+                selectIndices = emptyMap()
+                selectCovers = emptyMap()
+                associationIndices = emptyMap()
+                clearAssociations()
+                synchronized(engineLock) {
+                    engineReading = plan.restFed
+                    engineBatch = null
+                }
+                setShellComposing(plan.display)
+                pushShellSyllables(null)
+                pendingCommit = PendingCommit(plan.word, plan.index)
+            }
+            WeTypeShellState.CommitKind.FULL -> {
+                if (withComposition) {
+                    connection.setComposingText(plan.text, 1)
+                    connection.finishComposingText()
+                } else {
+                    connection.commitText(plan.text, 1)
+                }
+                setShellComposing("")
+                pushShellSyllables(null)
+                clearAssociations()
+                clearLocalState()
+                pendingCommitContext = captureInputContext(0)
+                pendingCommit = PendingCommit(plan.word, plan.index)
+            }
         }
-        shell.generation.incrementAndGet()
-        if (cover in 1 until fedLen) {
-            // Gboard's decoded-segment model: the chosen word stays inside the
-            // composition (shown before the remaining pinyin) until the whole
-            // input is resolved; nothing is committed to the editor yet.
-            shell.segments.add(
-                ShellSegment(word, shell.covered(cover), shell.fed.substring(0, cover))
-            )
-            val restFed = shell.fed.substring(cover)
-            val rest = shell.remaining(cover)
-            shell.buffer.setLength(0)
-            shell.buffer.append(rest)
-            shell.fed.setLength(0)
-            shell.fed.append(restFed)
-            shell.batch = null
-            associationVisible = false
-            selectIndices = emptyMap()
-            selectCovers = emptyMap()
-            associationIndices = emptyMap()
-            clearAssociations()
-            synchronized(engineLock) {
-                engineReading = restFed
-                engineBatch = null
-            }
-            setShellComposing(shell.display())
-            pushShellSyllables(null)
-        } else {
-            val text = shell.committedText() + word
-            if (withComposition) {
-                connection.setComposingText(text, 1)
-                connection.finishComposingText()
-            } else {
-                connection.commitText(text, 1)
-            }
-            shell.segments.clear()
-            setShellComposing("")
-            pushShellSyllables(null)
-            shell.buffer.setLength(0)
-            shell.fed.setLength(0)
-            shell.batch = null
-            clearAssociations()
-            clearLocalState()
-            pendingCommitContext = captureInputContext(0)
-        }
-        pendingCommit = PendingCommit(word, index)
     }
 
     /** Drops the whole pending composition (delete key swiped left in Gboard). */
     private fun clearShellComposition() {
-        shell.generation.incrementAndGet()
-        shell.buffer.setLength(0)
-        shell.fed.setLength(0)
-        shell.segments.clear()
-        shell.batch = null
+        shell.clearComposition()
         pendingCommit = null
         associationVisible = false
         setShellComposing("")
@@ -2152,21 +2078,12 @@ object WeTypeKernel : BaseHook() {
     /** Commits the typed letters as-is (Enter while a pinyin composition pends). */
     private fun commitShellRaw() {
         val connection = imeService?.currentInputConnection ?: return
-        val pendingRaw = if (shell.t9) {
-            shell.pendingDisplay().filter { it in 'a'..'z' || it in 'A'..'Z' }
-        } else {
-            shell.buffer.filter { it in 'a'..'z' || it in 'A'..'Z' }
-        }
-        val text = shell.committedText() + pendingRaw
+        val text = shell.rawCommitText()
         if (text.isEmpty()) return
-        shell.generation.incrementAndGet()
+        shell.clearComposition()
         connection.commitText(text, 1)
-        shell.segments.clear()
         setShellComposing("")
         pushShellSyllables(null)
-        shell.buffer.setLength(0)
-        shell.fed.setLength(0)
-        shell.batch = null
         associationVisible = false
         clearAssociations()
         clearLocalState()
