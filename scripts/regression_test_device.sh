@@ -32,6 +32,8 @@ MODULE_APK=$(ls -t app/build/outputs/apk/release/GboardWeType-*.apk 2>/dev/null 
 
 adb_cmd wait-for-device
 ORIG_IME=$(adb_cmd shell settings get secure default_input_method | tr -d '\r')
+ORIG_SUBTYPE=$(adb_cmd shell settings get secure selected_input_method_subtype 2>/dev/null | tr -d '\r' || true)
+ORIG_HISTORY=$(adb_cmd shell settings get secure input_methods_subtype_history 2>/dev/null | tr -d '\r' || true)
 WETYPE_APK_DEV=$(adb_cmd shell pm path com.tencent.wetype 2>/dev/null | head -1 | sed 's/package://' | tr -d '\r' || true)
 [[ -n "$WETYPE_APK_DEV" ]] || { echo "WeType APK not installed on test device"; exit 1; }
 
@@ -41,6 +43,12 @@ cleanup() {
   adb_cmd shell "ime set '$ORIG_IME'" >/dev/null 2>&1
   adb_cmd shell "am force-stop $PKG; am force-stop com.android.documentsui; am force-stop com.google.android.documentsui" >/dev/null 2>&1
   adb_cmd shell "su -c 'killall $GBOARD 2>/dev/null; rm -f /sdcard/Download/wetype.apk /sdcard/ui.xml'" >/dev/null 2>&1
+  if [[ "$ORIG_SUBTYPE" =~ ^-?[0-9]+$ ]]; then
+    adb_cmd shell "su -c 'settings put secure selected_input_method_subtype $ORIG_SUBTYPE'" >/dev/null 2>&1
+  fi
+  if [[ -n "$ORIG_HISTORY" && "$ORIG_HISTORY" != "null" ]]; then
+    adb_cmd shell "su -c 'settings put secure input_methods_subtype_history \"$ORIG_HISTORY\"'" >/dev/null 2>&1
+  fi
 }
 trap 'cleanup; rm -f "$UI_XML"' EXIT
 
@@ -76,6 +84,58 @@ wait_text() {
     sleep 1
   done
   return 1
+}
+
+wait_log() {
+  local needle=$1 timeout_s=${2:-10} i
+  for ((i = 0; i < timeout_s * 2; i++)); do
+    adb_cmd logcat -d -s GboardWeType:* > "$UI_XML" 2>/dev/null || true
+    if grep -Fq "$needle" "$UI_XML"; then return 0; fi
+    sleep 0.5
+  done
+  return 1
+}
+
+committed_from_log() {
+  adb_cmd logcat -d -s GboardWeType:* > "$UI_XML" 2>/dev/null || true
+  python3 - "$UI_XML" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding='utf-8', errors='replace').read()
+for pattern in (
+    r'WeType shell committed (.+?) \(index=',
+    r'WeType committed (.+?) \(marker=',
+):
+    matches = re.findall(pattern, text)
+    if matches:
+        print(matches[-1].strip())
+        break
+PY
+}
+
+read_input_text() {
+  ui_dump || return 1
+  python3 - "$UI_XML" <<'PY'
+import sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+for node in root.iter('node'):
+    if node.attrib.get('class') == 'android.widget.EditText':
+        print(node.attrib.get('text') or '')
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
+ensure_26key() {
+  local subtype attempt
+  for attempt in 1 2 3 4; do
+    subtype=$(adb_cmd shell settings get secure selected_input_method_subtype 2>/dev/null | tr -d '\r' || true)
+    [[ "$subtype" == "617035939" ]] && return 0
+    # Bottom-row globe key switches Gboard subtypes at 1200x2608.
+    adb_cmd shell input tap 350 2500 >/dev/null
+    sleep 1
+  done
+  subtype=$(adb_cmd shell settings get secure selected_input_method_subtype 2>/dev/null | tr -d '\r' || true)
+  [[ "$subtype" == "617035939" ]]
 }
 
 ui_tap_text() {
@@ -193,6 +253,57 @@ echo "committed=$COMMITTED"
 ui_dump
 ui_has "$COMMITTED" || { echo "FAIL: committed text not visible in input field"; exit 1; }
 echo "PASS input smoke"
+
+echo "== 26-key composition/backspace/space commit/association/delete/punctuation smoke"
+ensure_26key || { echo "FAIL: could not switch Gboard to 26-key Chinese subtype"; exit 1; }
+sleep 1
+adb_cmd logcat -c
+for point in "855 2320" "910 1960" "740 2140" "140 2140" "1030 1960"; do
+  adb_cmd shell input tap $point >/dev/null
+  sleep 0.2
+done
+wait_log "input=nihao" 10 || { echo "FAIL: 26-key nihao not delivered to WeType"; adb_cmd logcat -d -s GboardWeType:* | tail -40; exit 1; }
+
+adb_cmd logcat -c
+adb_cmd shell input tap 1100 2320 >/dev/null
+wait_log "input=niha" 10 || { echo "FAIL: 26-key composition backspace did not reach niha"; adb_cmd logcat -d -s GboardWeType:* | tail -40; exit 1; }
+adb_cmd logcat -c
+adb_cmd shell input tap 1030 1960 >/dev/null
+wait_log "input=nihao" 10 || { echo "FAIL: 26-key retype did not restore nihao"; adb_cmd logcat -d -s GboardWeType:* | tail -40; exit 1; }
+sleep 1
+
+adb_cmd logcat -c
+adb_cmd shell input tap 650 2490 >/dev/null
+wait_log "WeType shell committed" 10 || { echo "FAIL: 26-key space commit missing"; adb_cmd logcat -d -s GboardWeType:* | tail -40; exit 1; }
+wait_log "WeType association shown" 10 || { echo "FAIL: association strip not shown after space commit"; adb_cmd logcat -d -s GboardWeType:* | tail -40; exit 1; }
+SPACE_COMMITTED=$(committed_from_log)
+[[ -n "$SPACE_COMMITTED" ]] || { echo "FAIL: cannot parse 26-key committed text"; exit 1; }
+AFTER_SPACE=$(read_input_text) || { echo "FAIL: cannot read input text after space commit"; exit 1; }
+[[ "$AFTER_SPACE" == *"$SPACE_COMMITTED"* ]] || { echo "FAIL: 26-key committed text not visible: $AFTER_SPACE"; exit 1; }
+
+adb_cmd logcat -c
+adb_cmd shell input tap 1100 2320 >/dev/null
+wait_log "WeType associations hidden" 10 || { echo "FAIL: first delete did not hide association strip"; adb_cmd logcat -d -s GboardWeType:* | tail -40; exit 1; }
+AFTER_HIDE=$(read_input_text) || { echo "FAIL: cannot read input text after delete hides association"; exit 1; }
+[[ "$AFTER_HIDE" == "$AFTER_SPACE" ]] || { echo "FAIL: delete hiding association changed text: $AFTER_SPACE -> $AFTER_HIDE"; exit 1; }
+adb_cmd logcat -c
+adb_cmd shell input tap 1100 2320 >/dev/null
+sleep 1
+AFTER_DELETE=$(read_input_text) || { echo "FAIL: cannot read input text after delete"; exit 1; }
+[[ "$AFTER_DELETE" != "$AFTER_HIDE" ]] || { echo "FAIL: delete did not remove editor text"; exit 1; }
+
+adb_cmd logcat -c
+adb_cmd shell input tap 855 2320 >/dev/null
+wait_log "input=n" 10 || { echo "FAIL: 26-key single letter not delivered"; adb_cmd logcat -d -s GboardWeType:* | tail -40; exit 1; }
+sleep 1
+BEFORE_PUNCT=$(read_input_text) || { echo "FAIL: cannot read input text before punctuation"; exit 1; }
+adb_cmd logcat -c
+adb_cmd shell input tap 245 2490 >/dev/null
+wait_log "WeType shell committed" 10 || { echo "FAIL: punctuation commit missing"; adb_cmd logcat -d -s GboardWeType:* | tail -40; exit 1; }
+AFTER_PUNCT=$(read_input_text) || { echo "FAIL: cannot read input text after punctuation"; exit 1; }
+[[ "$AFTER_PUNCT" == "$BEFORE_PUNCT"* ]] || { echo "FAIL: punctuation changed prior text: $BEFORE_PUNCT -> $AFTER_PUNCT"; exit 1; }
+[[ "$AFTER_PUNCT" == *"，" ]] || { echo "FAIL: punctuation not appended: $AFTER_PUNCT"; exit 1; }
+echo "PASS 26-key/backspace/space/association/delete/punctuation smoke"
 
 echo "== clear import and verify cleanup"
 adb_cmd shell "am force-stop $PKG; am force-stop com.android.documentsui; am start -n $PKG/.activity.MainActivity" >/dev/null
