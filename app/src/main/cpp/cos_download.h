@@ -13,7 +13,7 @@ static int cos_io(void *buf,size_t len,int writing) {
         if(n<0 && errno==EINTR)continue;if(n<=0)return -1;p+=n;len-=n;}
     return 0;
 }
-static void cos_job_complete(int job,int code) {
+void cos_job_complete(int job,int code) {
     if(cos_complete) cos_complete(cos_env,NULL,job,code);
 }
 static void *cos_reader(void *unused) {
@@ -57,7 +57,7 @@ static int cos_try_local(JIDToken *id,JObj *param,int download,int job) {
     fprintf(stderr,"[cos] local %s job=%d\n",download?"download":"upload",job);
     return 1;
 }
-static void cos_job_complete(int job,int code);
+void cos_job_complete(int job,int code);
 static long cos_request(JIDToken *id,JObj *param,int download) {
     if(!id || strcmp(id->name,"onClientCosAPI"))return -1;
     if(cos_fd<0) {
@@ -87,7 +87,7 @@ static long cos_request(JIDToken *id,JObj *param,int download) {
     if(err)return -1;
     fprintf(stderr,"[cos] download accepted\n");return job;
 }
-static void cos_start(void *h,void *env) {
+void cos_start(void *h,void *env) {
     void (*enable)(void *,void *,unsigned char)=dlsym(h,"_Z28enable_native_client_cos_apiP7_JNIEnvP7_jclassh");
     cos_complete=dlsym(h,"_Z23client_cos_job_completeP7_JNIEnvP7_jclassii");
     if(!enable || !cos_complete)return;

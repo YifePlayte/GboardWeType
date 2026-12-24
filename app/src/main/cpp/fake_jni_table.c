@@ -1,8 +1,5 @@
-#ifndef WETYPE_FAKE_JNI_TABLE_H
-#define WETYPE_FAKE_JNI_TABLE_H
-
-/* Fake JNIEnv function table and JNI entry points (included by jinterop.c
- * after its shared state declarations). */
+#define _GNU_SOURCE
+#include "jinterop_internal.h"
 
 static void *F_FindClass(void *env, const char *name) {
     LOG("FindClass(\"%s\")\n", name);
@@ -126,8 +123,8 @@ static void *F_GetMethodID(void *env, void *cls, const char *name, const char *s
     return token_cache(cls, name, sig, 'm');
 }
 /* 仅用于 InitInfo.exptInfo 的单项参数表，静态对象随引擎进程存在。 */
-static JObj g_expt_map, g_expt_keys, g_expt_entries, g_expt_iter, g_expt_entry;
-static JArr g_expt_key_array, g_expt_entry_array;
+JObj g_expt_map, g_expt_keys, g_expt_entries, g_expt_iter, g_expt_entry;
+JArr g_expt_key_array, g_expt_entry_array;
 static void *expt_map_call(void *obj, JIDToken *id, void *key) {
     if (!obj || !id) return NULL;
     if (obj == &g_expt_map) {
@@ -189,9 +186,9 @@ static long F_CallIntMethod(void *env, void *obj, JIDToken *id, ...) {
 }
 static void *F_NewGlobalRef(void *env, void *o) { reg_pin(o, 1); return o; }
 /* 判断是否为模拟 jobject。不要依赖 g_objs：那只是有界诊断目录。 */
-static int is_jobj(void *p) {
+int is_jobj(const void *p) {
     if (!p) return 0;
-    return ((JObj *)p)->magic == JO_MAGIC;
+    return ((const JObj *)p)->magic == JO_MAGIC;
 }
 /* 引擎在每批候选回调前推送 PendingInputV2.pendingInputs（PendingInput[]）。
  * 官方客户端 e1.h 从各子类的可见字段拼组合串：PendingSelectedText.text、
@@ -265,7 +262,7 @@ static void F_SetIntField(void *env, void *obj, JIDToken *id, long v) {
     LOG("SetIntField(%s.%s = %ld)\n", obj ? ((JObj *)obj)->cls : "null", id ? id->name : "?", v);
     if (obj) obj_set((JObj *)obj, id->name, 'i', (void *)v);
 }
-static long g_last_iterator = 0;   /* 胶水层写入 CandidateList.newIterator 时捕获 */
+long g_last_iterator = 0;   /* 胶水层写入 CandidateList.newIterator 时捕获 */
 static void F_SetLongField(void *env, void *obj, JIDToken *id, long v) {
     LOG("SetLongField(%s.%s = %ld)\n", is_jobj(obj) ? ((JObj *)obj)->cls : "null", id ? id->name : "?", v);
     if (id && !strcmp(id->name, "newIterator") && v) {
@@ -426,10 +423,10 @@ static long F_CallStaticIntMethodA(void *env,void *cls,JIDToken *id,const jvalue
     return args?cos_request(id,args[0].l,args[1].z):-1;
 }
 /* 伪 JavaVM：JNI_OnLoad 会调 GetEnv（槽 6，双重间接同 JNIEnv） */
-static void *g_env;            /* 前向声明：定义在 env 布表区 */
+void *g_env;            /* 前向声明：定义在 env 布表区 */
 static void tab_v(int i, void *fn);
 static void *vmtab[32];
-static void *vmptr;
+void *vmptr;
 /* 必须返回与 JNI_OnLoad 相同的 VM：引擎 env_stat 后台任务会用它 GetEnv */
 static long F_GetJavaVM(void *env, void **vm) { LOG("GetJavaVM\n"); *vm = &vmptr; return 0; }
 static long V_GetEnv(void *vm, void **penv, long version) {
@@ -447,7 +444,7 @@ static long V_DestroyJavaVM(void *vm) { return 0; }
 /* 按函数名取 JNI 函数表槽位 */
 #define ENV_SLOT(name) (offsetof(struct JNINativeInterface, name) / sizeof(void *))
 #define VM_SLOT(name) (offsetof(struct JNIInvokeInterface, name) / sizeof(void *))
-static void build_vm(void) {
+void build_vm(void) {
     for (int i = 0; i < 32; i++) vmtab[i] = (void *)stub_default;
     tab_v(VM_SLOT(DestroyJavaVM), V_DestroyJavaVM);
     tab_v(VM_SLOT(AttachCurrentThread), V_AttachCurrentThread);
@@ -456,9 +453,8 @@ static void build_vm(void) {
     tab_v(VM_SLOT(AttachCurrentThreadAsDaemon), V_AttachCurrentThread);
     vmptr = vmtab;
 }
-typedef long (*onload_fn)(void *vm, void *reserved);
 static void tab_v(int i, void *fn) { if (i >= 0 && i < 32) vmtab[i] = fn; }
-static long F_GetArrayLength(void *env, void *arr) {
+long F_GetArrayLength(void *env, void *arr) {
     long n = 0;
     if (arr) {
         if (((JBytes *)arr)->magic == JB_MAGIC) n = ((JBytes *)arr)->len;   /* byte[] */
@@ -482,7 +478,7 @@ static void F_SetObjectArrayElement(void *env, void *arr, long idx, void *v) {
     JArr *a = arr;
     if (a && idx >= 0 && idx < a->len) a->elem[idx] = v;
 }
-static void dump_obj(JObj *o) {
+void dump_obj(JObj *o) {
     if (!o) { printf("    <null>\n"); return; }
     printf("    %s {\n", o->cls);
     for (int i = 0; i < o->n; i++) {
@@ -505,7 +501,7 @@ static void dump_obj(JObj *o) {
     }
     printf("    }\n");
 }
-static void *F_GetObjectArrayElement(void *env, void *arr, long idx) {
+void *F_GetObjectArrayElement(void *env, void *arr, long idx) {
     JArr *a = arr;
     LOG("GetObjectArrayElement[%ld/%d]\n", idx, a ? a->len : -1);
     return (a && idx >= 0 && idx < a->len) ? a->elem[idx] : NULL;
@@ -552,11 +548,11 @@ static void F_ReleaseByteArrayElements(void *env, void *arr, void *e, long mode)
 /* 布表：JNI env 是双重间接（env → 表指针 → 表），g_env 必须指向表指针 */
 static void *envtab[ENV_SLOTS];
 static void *envptr;
-static void *g_env = &envptr;
+void *g_env = &envptr;
 
 static void tab(int i, void *fn) { if (i >= 0 && i < ENV_SLOTS) envtab[i] = fn; }
 
-static void build_env(void) {
+void build_env(void) {
     for (int i = 0; i < ENV_SLOTS; i++) envtab[i] = (void *)stub_default;
     envptr = envtab;
     tab(ENV_SLOT(GetVersion), F_GetVersion);
@@ -629,4 +625,3 @@ static void build_env(void) {
 }
 
 
-#endif /* WETYPE_FAKE_JNI_TABLE_H */

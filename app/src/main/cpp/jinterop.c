@@ -30,8 +30,7 @@
 #include "candidate_queue.h"
 #include "line_protocol.h"
 #include "candidate_cache.h"
-
-#define ENV_SLOTS 300
+#include "jinterop_internal.h"
 
 /* ---------- 词库表：运行时解析 index.json ----------
  * 官方词库元数据（name/type/version/is_cell）来自 APK 的
@@ -167,7 +166,7 @@ static int dict_skipped(const char *name) {
 }
 
 
-static int harness_net_login(void *h, const char *device_code);
+int harness_net_login(void *h, const char *device_code);
 
 /* ---------- 假 JNI 对象回收 ----------
  * 此前所有构造出的对象常驻内存（每次按键请求 ~300 个 JObj + id byte[]，
@@ -182,21 +181,19 @@ static int harness_net_login(void *h, const char *device_code);
  *     （candidate_get_n 返回给调用方，引擎不再持有，等同 Android 侧 GC）。
  * 环境变量：WETYPE_GC_MS 宽限期（默认 3000），WETYPE_GC_OFF=1 关闭回收，
  * WETYPE_GC_DEBUG=1 打印回收统计。 */
-typedef enum { R_JOBJ, R_JARR, R_JBYTES } RKind;
-typedef struct { void *p; RKind k; long t; int pin; } REnt;
-static pthread_mutex_t g_reg_mu = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t g_reg_mu = PTHREAD_MUTEX_INITIALIZER;
 static REnt *g_reg = NULL;
-static size_t g_regn = 0, g_regcap = 0;
-static size_t g_reg_keep_from = 0;   /* daemon 启动时的登记数：之前的永不回收 */
-static long g_gc_grace_ms = 3000;
-static int g_gc_off = 0, g_gc_debug = 0;
+size_t g_regn = 0, g_regcap = 0;
+size_t g_reg_keep_from = 0;   /* daemon 启动时的登记数：之前的永不回收 */
+long g_gc_grace_ms = 3000;
+int g_gc_off = 0, g_gc_debug = 0;
 static unsigned long g_gc_freed = 0;
 static unsigned long g_pin_calls = 0;   /* NewGlobalRef 次数（诊断 pin 泄漏） */
 
-static long mono_ms(void);   /* 定义在 daemon 区，这里前向声明 */
-static JBytes *g_last_bytes;  /* 最近创建的 byte[]（String([B) 构造用）；定义提前到回收区 */
+long mono_ms(void);   /* 定义在 daemon 区，这里前向声明 */
+JBytes *g_last_bytes;  /* 最近创建的 byte[]（String([B) 构造用）；定义提前到回收区 */
 
-static void reg_add(void *p, RKind k) {
+void reg_add(void *p, RKind k) {
     if (!p) return;
     pthread_mutex_lock(&g_reg_mu);
     if (g_regn == g_regcap) {
@@ -215,7 +212,7 @@ static long reg_find_locked(void *p) {
     return -1;
 }
 /* GlobalRef 语义：pin 期间不回收 */
-static void reg_pin(void *p, int delta) {
+void reg_pin(void *p, int delta) {
     if (!p) return;
     if (delta > 0) g_pin_calls += delta;
     pthread_mutex_lock(&g_reg_mu);
@@ -257,7 +254,7 @@ static int reg_release(void *p) {
 }
 /* 宽限期回收：只在 daemon 主线程的安全点调用。 */
 extern void malloc_trim(size_t) __attribute__((weak));
-static void reg_sweep(void) {
+void reg_sweep(void) {
     if (g_gc_off) return;
     pthread_mutex_lock(&g_reg_mu);
     REnt *dead = malloc((g_regn > g_reg_keep_from ? g_regn - g_reg_keep_from : 1) * sizeof(REnt));
@@ -286,18 +283,17 @@ static void reg_sweep(void) {
     if (malloc_trim) malloc_trim(0);   /* glibc: 归还释放页给 OS；bionic 无此符号则跳过 */
 }
 
-static int g_verbose = 1;
-#define LOG(...) do { if (g_verbose) { printf("[env] " __VA_ARGS__); fflush(stdout);} } while (0)
+int g_verbose = 1;
 
 /* ---------- 罐头数据 ---------- */
 static JObj g_initinfo;
-static JObj g_group_info;     /* 原生词库同步的 GroupSyncInfo，SessionConfig 与 group_info_changed 共用 */
+JObj g_group_info;     /* 原生词库同步的 GroupSyncInfo，SessionConfig 与 group_info_changed 共用 */
 static const char *CLS_INITINFO = "com/tencent/wxhld/info/InitInfo";
 
 /* Java byte[] 模拟 */
 
 /* 有界登记表仅用于事后 dump；运行时类型识别通过 JObj 自身 magic 标记。 */
-static JObj *obj_new(const char *cls) {
+JObj *obj_new(const char *cls) {
     JObj *o = calloc(1, sizeof(JObj));
     if (!o) return o;
     o->magic = JO_MAGIC;
@@ -325,7 +321,7 @@ static void dump_all_objs(void) {
 }
 /* 同名字段已存在则原地替换（真实 JNI 语义：字段只有一个值）。
  * owned='s' 缓冲区归 JObj 所有，替换时释放旧值。 */
-static void obj_setf(JObj *o, const char *name, char type, const void *val, char owned) {
+void obj_setf(JObj *o, const char *name, char type, const void *val, char owned) {
     if (!o) return;
     for (int i = 0; i < o->n; i++) {
         if (!strcmp(o->f[i].name, name)) {
@@ -339,11 +335,11 @@ static void obj_setf(JObj *o, const char *name, char type, const void *val, char
     o->f[o->n].name = name; o->f[o->n].type = type;
     o->f[o->n].owned = owned; o->f[o->n].val = val; o->n++;
 }
-static void obj_set(JObj *o, const char *name, char type, const void *val) {
+void obj_set(JObj *o, const char *name, char type, const void *val) {
     obj_setf(o, name, type, val, 0);
 }
-static long f2bits(float x) { long b = 0; memcpy(&b, &x, sizeof x); return b; }
-static JField *obj_get(JObj *o, const char *name) {
+long f2bits(float x) { long b = 0; memcpy(&b, &x, sizeof x); return b; }
+JField *obj_get(JObj *o, const char *name) {
     for (int i = 0; i < o->n; i++)
         if (!strcmp(o->f[i].name, name)) return &o->f[i];
     return NULL;
@@ -361,7 +357,7 @@ static int obj_int_field(JObj *o, const char *name, int def) {
 }
 
 /* jstring 直接用 JObj 承载，约定字段名 ".str" */
-static JObj *str_obj(const char *s) {
+JObj *str_obj(const char *s) {
     JObj *o = obj_new("java/lang/String");
     obj_set(o, ".str", 's', s);
     return o;
@@ -369,7 +365,7 @@ static JObj *str_obj(const char *s) {
 
 
 /* ---------- JNIEnv 实现 ---------- */
-static void *stub_default(void) {
+void *stub_default(void) {
     void *lr = __builtin_return_address(0);
     LOG("UNIMPL slot called (lr=%p)\n", lr);
     return 0;
@@ -379,30 +375,30 @@ static void *stub_default(void) {
 
 
 /* ---- 候选文本提取与顺序 dump ---- */
-static int is_jobj(void *p);
+int is_jobj(const void *p);
 
-static char g_syll_opts[32][64];   /* 当前输入单元的可选音节（SyllableV2） */
-static char g_syll_ids[32][160];   /* 对应的 Syllable.id（hex，用于 syllable hint） */
-static int g_syll_n = 0;
-static pthread_mutex_t g_syll_mu = PTHREAD_MUTEX_INITIALIZER;
-static long g_active_sid;   /* 定义在 daemon 区，捕获回调早于它 */
-static int g_ct_n;          /* 定义在 daemon 区，cand_pinyin 诊断用 */
-static void *g_sym_syl;     /* look_up_syllable_by_word（daemon 启动时解析） */
-static char g_last_input[128];   /* 最近一次采用的候选事件对应输入 */
+char g_syll_opts[32][64];   /* 当前输入单元的可选音节（SyllableV2） */
+char g_syll_ids[32][160];   /* 对应的 Syllable.id（hex，用于 syllable hint） */
+int g_syll_n = 0;
+pthread_mutex_t g_syll_mu = PTHREAD_MUTEX_INITIALIZER;
+long g_active_sid;   /* 定义在 daemon 区，捕获回调早于它 */
+int g_ct_n;          /* 定义在 daemon 区，cand_pinyin 诊断用 */
+void *g_sym_syl;     /* look_up_syllable_by_word（daemon 启动时解析） */
+char g_last_input[128];   /* 最近一次采用的候选事件对应输入 */
 static pthread_mutex_t g_input_mu = PTHREAD_MUTEX_INITIALIZER;
 static void set_last_input(const char *value) {
     pthread_mutex_lock(&g_input_mu);
     snprintf(g_last_input, sizeof g_last_input, "%s", value ? value : "");
     pthread_mutex_unlock(&g_input_mu);
 }
-static void copy_last_input(char *out, size_t cap) {
+void copy_last_input(char *out, size_t cap) {
     if (!out || cap == 0) return;
     pthread_mutex_lock(&g_input_mu);
     snprintf(out, cap, "%s", g_last_input);
     pthread_mutex_unlock(&g_input_mu);
 }
-static const char *g_t9_pattern; /* T9：本次按键数字串（如 "64"） */
-static const char *t9_group(int digit);
+const char *g_t9_pattern; /* T9：本次按键数字串（如 "64"） */
+const char *t9_group(int digit);
 static int t9_pattern_matches(const char *pattern, const char *input) {
     if (!pattern || !input) return 0;
     size_t n = strlen(pattern);
@@ -427,7 +423,6 @@ static char t9_digit_for(char c) {
     return 0;
 }
 static char g_pending_input[512]; /* PendingInputV2 的完整输入串（顶部拼音） */
-static void *g_env;         /* 定义在 env 布表区，音节查询早于它 */
 
 static const char *cand_text(JObj *c) {
     if (!c) return NULL;
@@ -548,7 +543,7 @@ static void capture_pending_input(JObj *ev) {
 
 /* 从 onBatchEvent 的 BatchEmitEvent[] 中取 SyllableV2.syllables：
  * 这是当前输入单元的可选音节（9 键左侧列）。 */
-static void capture_syllables(long sid, void *events) {
+void capture_syllables(long sid, void *events) {
     JArr *arr = (JArr *)events;
     if (!arr || !arr->elem || arr->len <= 0 || arr->len > 256) return;
     for (int i = 0; i < arr->len; i++) {
@@ -586,7 +581,7 @@ static void capture_syllables(long sid, void *events) {
         pthread_mutex_unlock(&g_syll_mu);
     }
 }
-static void clear_syllables(void) {
+void clear_syllables(void) {
     pthread_mutex_lock(&g_syll_mu);
     g_syll_n = 0;
     pthread_mutex_unlock(&g_syll_mu);
@@ -601,8 +596,8 @@ static void dump_order(void *env, void *cg, long it, int n, const char *tag) {
     }
     fflush(stdout);
 }
-static char *g_clsreg[2048]; static int g_clsrn;
-static const char *cls_name(void *jclass) {
+char *g_clsreg[2048]; int g_clsrn;
+const char *cls_name(void *jclass) {
     if (!jclass) return "?";
     if (!jclass) return "?";
     {   /* 调试：打印原始 token 与其首字 */
@@ -622,7 +617,7 @@ static const char *cls_name(void *jclass) {
 }
 
 /* ---------- --daemon 行协议状态 ---------- */
-static int g_daemon_mode = 0;
+int g_daemon_mode = 0;
 static int g_proto_fd = 1;             /* 协议输出 fd（原 stdout） */
 /* Set by jni_bridge.c when the harness runs inside the app process. */
 extern int gwt_embedded;
@@ -631,21 +626,21 @@ extern int gwt_out_fd;
 extern void gwt_engine_event(const char *input, int known);
 extern void gwt_cloud_event(void);
 extern int gwt_has_glyph(const char *text);
-static pthread_mutex_t g_cand_mu = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t g_cand_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cand_cv = PTHREAD_COND_INITIALIZER;
-static unsigned long g_cand_callback_count = 0;
-static long g_active_sid;
-static uint32_t g_native_version;
-static void *g_native_dci, *g_env;
-static __thread JObj *g_local_obj;
+unsigned long g_cand_callback_count = 0;
+long g_active_sid;
+uint32_t g_native_version;
+void *g_native_dci;
+__thread JObj *g_local_obj;
 /* CloudEngineResult 的字段设置与回调可能跨线程，必须全局保存。 */
-static JObj *g_cloud_obj;
-static __thread long g_callback_sid;
+JObj *g_cloud_obj;
+__thread long g_callback_sid;
 static uint32_t event_version(JObj *obj) {
     JField *f=obj ? obj_get(obj,"version") : NULL;
     return f ? (uint32_t)(uintptr_t)f->val : 0;
 }
-static void release_event(long it) {
+void release_event(long it) {
     if(it && g_native_dci)((void (*)(void *,void *,long))g_native_dci)(g_env,NULL,it);
 }
 
@@ -663,25 +658,23 @@ static long cand_queue_push(const CandEvent *ev) {
 /* 云端联想结果队列（onCloudEngineResult 的 iterator）。
  * 候选事件队列只收本地 CandidateList；云端 MostLikely 结果单独按 session 保存，
  * 由 A（联想）或 CA（晚到云联想）命令读取并归还 iterator。 */
-#define CLOUD_QUEUE 8
-typedef struct { long it, sid; int type; int version; char input[128]; } CloudEvent;
-static CloudEvent g_cloud_q[CLOUD_QUEUE];
-static int g_cloud_qn = 0;
+CloudEvent g_cloud_q[CLOUD_QUEUE];
+int g_cloud_qn = 0;
 /* PendingInputV2.pendingInputs 的完整可见文本（含 PendingSelectedText 的
  * 分隔符 `'` 等非字母字符；官方客户端 e1.h 用同样字段拼组合串）。
  * 其中字母子序列用于精确匹配已送按键，完整文本用于把候选的
  * cover_input_len（引擎内部字符坐标）换算成用户实际字母数。 */
-static __thread char g_pi_acc[512];           /* 当前批 PendingInput 可见文本累积 */
-static __thread char g_pi_cov[512];           /* 参与 cover 坐标的文本（不含已转换中文段） */
-static __thread char g_pi_vis[512];           /* 最近一次完整 cover 坐标文本 */
-static __thread char g_pi_last[256];          /* 最近一次完整可见文本的字母序列 */
-static __thread int g_pi_have = 0;
-static __thread long g_pend_it = 0;           /* 已写入 newIterator、尚未回调的候选 */
-static __thread int g_pend_known = 0;
-static __thread char g_pend_input[256];
-static __thread char g_pend_internal[512];
+__thread char g_pi_acc[512];           /* 当前批 PendingInput 可见文本累积 */
+__thread char g_pi_cov[512];           /* 参与 cover 坐标的文本（不含已转换中文段） */
+__thread char g_pi_vis[512];           /* 最近一次完整 cover 坐标文本 */
+__thread char g_pi_last[256];          /* 最近一次完整可见文本的字母序列 */
+__thread int g_pi_have = 0;
+__thread long g_pend_it = 0;           /* 已写入 newIterator、尚未回调的候选 */
+__thread int g_pend_known = 0;
+__thread char g_pend_input[256];
+__thread char g_pend_internal[512];
 static char g_fetch_internal[512];            /* 本次 fetch 对应候选事件的内部输入串 */
-static void proto_printf(const char *fmt, ...) {
+void proto_printf(const char *fmt, ...) {
     va_list ap, ap2;
     va_start(ap, fmt);
     va_copy(ap2, ap);
@@ -698,7 +691,7 @@ static void proto_printf(const char *fmt, ...) {
 }
 
 /* 字符串以 UTF-8 字节的十六进制输出，避免空格/制表符/换行破坏行协议。 */
-static char *hex_dup(const char *s) {
+char *hex_dup(const char *s) {
     static const char hex[] = "0123456789abcdef";
     if (!s) s = "";
     size_t n = strlen(s);
@@ -714,7 +707,7 @@ static char *hex_dup(const char *s) {
 }
 
 /* 引擎候选回调：只记录计数，不输出候选文本或内部指针。 */
-static long probe_listener(long a0, long a1, long a2, long a3) {
+long probe_listener(long a0, long a1, long a2, long a3) {
     if (g_daemon_mode) {   /* 通知 daemon：新候选事件到达 */
         char notify_input[256] = "";
         int notify_known = 0, notify = 0;
@@ -757,33 +750,32 @@ static long probe_listener(long a0, long a1, long a2, long a3) {
     return 0;
 }
 
-#include "fake_jni_table.h"
 
-static JObj g_sesscfg;   /* daemon 重建会话复用 */
-static JObj g_tac;       /* 最近一次 TextAroundCursor（会话重建后重放） */
-static int g_tac_valid, g_tac_reason;
-static char g_app_name[256]; /* SessionConfig.app_name 持久缓冲 */
-static char g_place_holder[256]; /* SessionConfig.text_place_holder 持久缓冲 */
+JObj g_sesscfg;   /* daemon 重建会话复用 */
+JObj g_tac;       /* 最近一次 TextAroundCursor（会话重建后重放） */
+int g_tac_valid, g_tac_reason;
+char g_app_name[256]; /* SessionConfig.app_name 持久缓冲 */
+char g_place_holder[256]; /* SessionConfig.text_place_holder 持久缓冲 */
 /* EditorInfo.inputType (mirrors N.a.E1 / N.M0): true on TYPE_CLASS_NUMBER(2),
  * TYPE_CLASS_PHONE(3) or TYPE_CLASS_DATETIME(4) fields. */
-static int g_input_type = 0;
-static int g_numeric_keyboard = 0;
+int g_input_type = 0;
+int g_numeric_keyboard = 0;
 /* Host UI state (HOST command) mirroring WeType g2/分页 predicates. */
-static int g_host_custom_phrase = 0;   /* t.a.u(): custom phrase edit active */
-static int g_host_request_ai = 0;      /* ai.h.a.x(): request AI active */
-static int g_host_custom_emoji = 0;    /* customemoji.b.a.y(): custom emoji active */
-static int g_host_alt_kb = 0;          /* N.C1(t.r): alternative words keyboard */
-static int g_host_hardware_kb = 0;     /* hardware.i.b(): hardware keyboard connected */
-static int g_host_large_screen = 0;    /* l1.V1(): LARGE layout (landscape/unfoldable) */
-static int g_keyboard_type = 0;        /* SessionConfig.keyboard_type: 0 pinyin/QWERTY, 1 T9 */
+int g_host_custom_phrase = 0;   /* t.a.u(): custom phrase edit active */
+int g_host_request_ai = 0;      /* ai.h.a.x(): request AI active */
+int g_host_custom_emoji = 0;    /* customemoji.b.a.y(): custom emoji active */
+int g_host_alt_kb = 0;          /* N.C1(t.r): alternative words keyboard */
+int g_host_hardware_kb = 0;     /* hardware.i.b(): hardware keyboard connected */
+int g_host_large_screen = 0;    /* l1.V1(): LARGE layout (landscape/unfoldable) */
+int g_keyboard_type = 0;        /* SessionConfig.keyboard_type: 0 pinyin/QWERTY, 1 T9 */
 /* 嵌套配置对象：结构与默认值取自官方 APK 的 com/tencent/wxhld/info/SessionConfig。
  * 真实 app 由 Java 构造函数填好默认值；这里若缺失，胶水层 auto-complete 会给全 0
  * 的空对象——其中 InputAugmenter 的 enable_exchange（相邻字母乱序纠错）等五个
  * 纠错开关默认应为 true，全 0 会导致引擎关闭全部纠错（乱序输入无法纠错）。 */
 static JObj g_wubicfg, g_aug, g_lml, g_lpi, g_cml, g_cpi, g_crec, g_ctr, g_crd, g_cec, g_gsi;
-static int g_plus_mode = 1, g_smart_spelling = 1, g_spelling_correct = 1, g_emoji = 1, g_kaomoji = 1;
-static uint32_t g_fuzzy_flags = 0;
-static int g_english_autocorrect = 1, g_association = 1;
+int g_plus_mode = 1, g_smart_spelling = 1, g_spelling_correct = 1, g_emoji = 1, g_kaomoji = 1;
+uint32_t g_fuzzy_flags = 0;
+int g_english_autocorrect = 1, g_association = 1;
 static void build_sesscfg_nested(void) {
     /* WubiConfig：Java 默认值 + i0.j5() 实际设置（enable_comment 默认 true，
      * enable_pinyin/emit_unique_candidate/wildcard_comment 在 j5 中置 true）。 */
@@ -862,11 +854,11 @@ static void build_sesscfg_nested(void) {
     g_gsi.cls = "com/tencent/wxhld/info/SessionConfig$GroupSyncInfo";
 }
 
-static long g_group_id = 0, g_group_fs = 0, g_group_hv = 0;
-static int g_group_seen = 0;
+long g_group_id = 0, g_group_fs = 0, g_group_hv = 0;
+int g_group_seen = 0;
 
 /* i0.Z4：GroupSyncInfo.func_switch 在 Plus 关闭时强制为 0。 */
-static void apply_group_sync_config(void) {
+void apply_group_sync_config(void) {
     obj_set(&g_gsi, "info_unknown", 'z', (void *)(long)(g_group_seen && g_group_id <= 0));
     obj_set(&g_gsi, "fast_sync_for_debug", 'z', (void *)0);
     obj_set(&g_gsi, "group_id", 'l', (void *)(long)g_group_id);
@@ -878,7 +870,7 @@ static void apply_group_sync_config(void) {
 
 /* i0.N.M0 / N.F1：数字、电话、日期时间以及邮箱/密码类输入视为特殊键盘输入，
  * 此时 i0.N2 不启用云搜索、云候选、云纠错与输入后联想。 */
-static int is_special_keyboard_input(void) {
+int is_special_keyboard_input(void) {
     int cls = g_input_type & 0xF;
     if (cls == 2 || cls == 3 || cls == 4) return 1;
     int variation = g_input_type & 0xFFF;
@@ -888,7 +880,7 @@ static int is_special_keyboard_input(void) {
 
 /* i0.N2 顶层派生字段：enable_user_hot_area_record = P2(currentKeyboard)，
  * safe_mode = !report.E.k0()（release 下等价于 !plus）。 */
-static void apply_session_host_flags(void) {
+void apply_session_host_flags(void) {
     int hot_area = !g_host_large_screen && !g_host_hardware_kb &&
                    (g_keyboard_type == 0 || g_keyboard_type == 1);
     obj_set(&g_sesscfg, "enable_user_hot_area_record", 'z', (void *)(long)hot_area);
@@ -898,7 +890,7 @@ static void apply_session_host_flags(void) {
 /* 拼音 Plus 配置：对齐微信 i0.N2 / P4 / R4 / S4。
  * 拼写 Plus 开启时：云输入/云候选/云纠错按子开关启用，本地纠错关闭；
  * 关闭时：云功能关闭，本地纠错由「拼写检查」控制。键盘邻位纠错保持官方默认开启。 */
-static void apply_plus_config(void) {
+void apply_plus_config(void) {
     int on = g_plus_mode;
     int special = is_special_keyboard_input();
     obj_set(&g_cec, "enable_cloud_search_by_input", 'z',
@@ -924,7 +916,7 @@ static void apply_plus_config(void) {
 }
 
 /* 辅助输入配置：对齐微信 i0.i5 / N2 / h1（模糊拼音、英文纠错、输入后联想）。 */
-static void apply_aux_config(void) {
+void apply_aux_config(void) {
     for (size_t i = 0; i < WETYPE_FUZZY_PAIRS_COUNT; i++) {
         obj_set(&g_aug, WETYPE_FUZZY_PAIRS[i].field, 'z',
                 (void *)(long)((g_fuzzy_flags & WETYPE_FUZZY_PAIRS[i].flag) != 0));
@@ -942,7 +934,7 @@ static void apply_aux_config(void) {
  *   hardware.i.b() -> 36；
  *   alternative words keyboard (t.r) 或大屏 T9/双拼/笔画 -> 36；
  *   其余：普通首屏/逐批 10，大屏 16；预取(preFetch=true) 普通 26，大屏 20。 */
-static int daemon_batch_size(int pre_fetch) {
+int daemon_batch_size(int pre_fetch) {
     if (g_host_hardware_kb) return 36;
     int large = g_host_large_screen;
     /* 大屏特殊键盘：ChineseT9(1)/Stroke/DoublePinT9/Number 等；Gboard 宿主
@@ -953,12 +945,12 @@ static int daemon_batch_size(int pre_fetch) {
     return large ? 16 : 10;
 }
 #define FIRST_PAGE_COUNT 10
-static char g_ct[MAX_CAND][256];   /* 候选文本 */
-static char g_cpinyin[MAX_CAND][256]; /* 候选输入音节串（candidateInfos 里的 syllable） */
+char g_ct[MAX_CAND][256];   /* 候选文本 */
+char g_cpinyin[MAX_CAND][256]; /* 候选输入音节串（candidateInfos 里的 syllable） */
 static unsigned char *g_cid_buf[MAX_CAND];   /* 候选 id 副本（引擎的 id JBytes 会被回收） */
 static JBytes g_cid_obj[MAX_CAND];  /* 包在副本外的 JBytes，select_candidate 用 */
-static JBytes *g_cid[MAX_CAND];    /* 指向 g_cid_obj[i]，无 id 则 NULL */
-static int g_ccover[MAX_CAND];     /* 候选覆盖的输入字母数（换算后） */
+JBytes *g_cid[MAX_CAND];    /* 指向 g_cid_obj[i]，无 id 则 NULL */
+int g_ccover[MAX_CAND];     /* 候选覆盖的输入字母数（换算后） */
 static int g_ckind[MAX_CAND];      /* 候选 kind（DisplayCandidates.dict_kind） */
 /* 微信 candidate.d 的字段镜像（C0996a.f / p.b / p.g / M0 依赖）。 */
 static long long g_cflag[MAX_CAND];
@@ -1021,7 +1013,7 @@ static const int g_candidate_source_enabled = 0;
 /* customemoji.b.a.y()：宿主未接入自定义表情模块，按未启用处理。 */
 static const int g_custom_emoji_enabled = 0;
 
-static int g_ct_n = 0;
+int g_ct_n = 0;
 /* Candidate.cover_input_len counts characters in the engine's pending input
  * string, which includes non-letter separators that are part of
  * PendingInputV2 (e.g. a syllable hint turns "ni" into PendingSelectedText
@@ -1044,9 +1036,9 @@ static int cover_from_internal(int cover, const char *internal, size_t total_let
     if (letters > (int)total_letters) letters = (int)total_letters;
     return letters;
 }
-static long g_cur_it = 0;          /* 当前 iterator（上一轮取过候选后保留） */
+long g_cur_it = 0;          /* 当前 iterator（上一轮取过候选后保留） */
 
-static void cid_copies_clear(void) {
+void cid_copies_clear(void) {
     int limit = g_ct_n;
     if (limit > MAX_CAND) limit = MAX_CAND;
     for (int i = 0; i < limit; i++) {
@@ -1058,7 +1050,7 @@ static void cid_copies_clear(void) {
     }
 }
 
-static void daemon_reset_input_caches(void) {
+void daemon_reset_input_caches(void) {
     g_local_active = 0;
     g_cloud_active = 0;
     g_local_has_more = 0;
@@ -1148,7 +1140,7 @@ static int cand_blacklisted(const CandCache *c, int i) {
     }
     return 0;
 }
-static void blacklist_add_display(int idx) {
+void blacklist_add_display(int idx) {
     if (idx < 0 || idx >= g_ct_n || g_black_n >= 256) return;
     CandBlackEntry *b = &g_black_list[g_black_n++];
     snprintf(b->text, sizeof b->text, "%s", g_ct[idx]);
@@ -1769,12 +1761,12 @@ static int daemon_fetch_cands_ex(void *sym_cg, void *sym_dci, long it,
     return g_ct_n;
 }
 
-static int daemon_fetch_cands(void *sym_cg, void *sym_dci, long it,
+int daemon_fetch_cands(void *sym_cg, void *sym_dci, long it,
                               size_t total_letters, int first_page) {
     return daemon_fetch_cands_ex(sym_cg, sym_dci, it, total_letters, first_page, 0);
 }
 
-static int daemon_fetch_cands_local(void *sym_cg, void *sym_dci, long it,
+int daemon_fetch_cands_local(void *sym_cg, void *sym_dci, long it,
                                     size_t total_letters, int first_page) {
     return daemon_fetch_cands_ex(sym_cg, sym_dci, it, total_letters, first_page, 1);
 }
@@ -1782,7 +1774,7 @@ static int daemon_fetch_cands_local(void *sym_cg, void *sym_dci, long it,
 /* 按微信式按需增量取候选：每次只向 iterator 要 want 个（默认由 MORE n 给）。
  * 本地缓存独立累加；若云端已合并，仅把新增本地候选追加到展示尾部，
  * 保持已有展示下标稳定，不丢云端合并前已经取到的本地前 10。 */
-static int daemon_fetch_more(void *sym_cg, void *sym_dci, size_t total_letters, int want) {
+int daemon_fetch_more(void *sym_cg, void *sym_dci, size_t total_letters, int want) {
     (void)sym_dci;
     if (!sym_cg || !g_cur_it || want <= 0) return 0;
     int max_cand = daemon_candidate_max();
@@ -1835,7 +1827,7 @@ static void daemon_free_it(void *sym_dci, long it) {
 }
 
 /* 释放队列中尚未取走的候选事件（上一轮迟到的回调）。 */
-static void daemon_drop_events(void *sym_dci) {
+void daemon_drop_events(void *sym_dci) {
     CandEvent evs[CAND_QUEUE];
     pthread_mutex_lock(&g_cand_mu);
     int n = cand_queue_take_all_locked(g_cand_q, &g_cand_qn, evs, CAND_QUEUE);
@@ -1845,7 +1837,7 @@ static void daemon_drop_events(void *sym_dci) {
 }
 
 /* 释放尚未读取的云端结果 iterator（输入变化/会话重建/退出时调用）。 */
-static void daemon_drop_cloud_events(void *sym_dci) {
+void daemon_drop_cloud_events(void *sym_dci) {
     CloudEvent evs[CLOUD_QUEUE];
     pthread_mutex_lock(&g_cand_mu);
     int n = g_cloud_qn;
@@ -1860,7 +1852,7 @@ static void daemon_drop_cloud_events(void *sym_dci) {
  * i0.OnCloudEngineResult + g2/p.g 语义重建联想候选缓存：云端候选先经
  * cache_append_page（字段提取 + g2 过滤），再按 d.equals（text + genType +
  * icon id）与本地联想去重，云端在前、本地独有追加。返回 1 表示有变化。 */
-static int daemon_append_cloud_cands(void *sym_cg, void *sym_dci) {
+int daemon_append_cloud_cands(void *sym_cg, void *sym_dci) {
     if (!sym_cg) return 0;
     CloudEvent evs[CLOUD_QUEUE];
     pthread_mutex_lock(&g_cand_mu);
@@ -1958,7 +1950,7 @@ static int daemon_append_cloud_cands(void *sym_cg, void *sym_dci) {
  * C0996a.f 的 cloud input/correction 分支用云端候选替换当前候选缓存
  * （不再追加本地候选）。type!=2/3 的结果留在队列里供 A/CA 联想使用。
  * 返回 1 表示候选顺序/内容发生变化。 */
-static int daemon_append_cloud_input(void *sym_cg, void *sym_dci,
+int daemon_append_cloud_input(void *sym_cg, void *sym_dci,
                                      const char *want_input) {
     if (!sym_cg || !want_input || !*want_input) return 0;
     size_t total_letters = 0;
@@ -2049,7 +2041,7 @@ static int daemon_append_cloud_input(void *sym_cg, void *sym_dci,
     return 1;
 }
 
-static long mono_ms(void) {
+long mono_ms(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
@@ -2061,7 +2053,7 @@ static long mono_ms(void) {
  * 的迟到事件释放并继续等，不靠静默窗猜测纠错是否改写输入。
  * expected 必须非空；联想/选词后等无输入串场景用 daemon_wait_first，
  * 调用前已 drop 旧事件，事件按 sid 归属当前会话。 */
-static long daemon_wait_cand(const char *expected, int timeout_ms,
+long daemon_wait_cand(const char *expected, int timeout_ms,
                              void *sym_dci, int *exact) {
     const long t0 = mono_ms();
     long best = 0;
@@ -2111,7 +2103,7 @@ static long daemon_wait_cand(const char *expected, int timeout_ms,
 /* 取当前会话的第一个候选事件（不要求 PendingInputV2 已知）。
  * 选词（带 suffix）后引擎回调不保证先推 PendingInputV2；首个新事件即剩余
  * 输入的候选列表，与官方客户端 onCandidateListUpdate 的语义一致。 */
-static long daemon_wait_first(int timeout_ms, void *sym_dci, int *found) {
+long daemon_wait_first(int timeout_ms, void *sym_dci, int *found) {
     const long t0 = mono_ms();
     *found = 0;
     pthread_mutex_lock(&g_cand_mu);
@@ -2149,7 +2141,7 @@ static long daemon_wait_first(int timeout_ms, void *sym_dci, int *found) {
 /* 从候选事件带回的 PendingInput 可见字母串重同步已送按键：
  * 26 键直接用字母串；T9 把字母反查为按键组数字串，保持 sent 与当前键盘
  * 模式同形，供后续 B/T/S/DL 的匹配与 cover 换算使用。 */
-static void resync_sent(char *sent, size_t *sent_n, int *sent_known,
+void resync_sent(char *sent, size_t *sent_n, int *sent_known,
                         const char *input, int t9_mode) {
     if (!input || !*input) return;
     size_t n = 0;
@@ -2170,7 +2162,7 @@ static void resync_sent(char *sent, size_t *sent_n, int *sent_known,
 
 /* 取队列中与 want 匹配的最新候选事件（不等待）。
  * mode 0 = 输入串精确匹配；1 = T9 按键组匹配；2 = 任取当前会话最新事件。 */
-static long daemon_take_queued(const char *want, int mode, void *sym_dci) {
+long daemon_take_queued(const char *want, int mode, void *sym_dci) {
     CandEvent evs[CAND_QUEUE];
     pthread_mutex_lock(&g_cand_mu);
     int n = cand_queue_take_all_locked(g_cand_q, &g_cand_qn, evs, CAND_QUEUE);
@@ -2198,7 +2190,7 @@ static long daemon_take_queued(const char *want, int mode, void *sym_dci) {
 }
 
 /* 输入一个键：op='d'/'u' */
-static void daemon_key(void *sym_pi, long sid, char op, const char *payload) {
+void daemon_key(void *sym_pi, long sid, char op, const char *payload) {
     static char buf[64];
     snprintf(buf, sizeof buf, "%c %s", op, payload);
     JObj in; memset(&in, 0, sizeof in); in.cls = "java/lang/String";
@@ -2207,7 +2199,7 @@ static void daemon_key(void *sym_pi, long sid, char op, const char *payload) {
 }
 
 /* create_session 已注册 JNI listener，daemon 不需要额外的 native 探针。 */
-static long daemon_new_session(void *sym_cs) {
+long daemon_new_session(void *sym_cs) {
     g_local_cand_type = 0;
     blacklist_clear();
     apply_plus_config();
@@ -2216,7 +2208,7 @@ static long daemon_new_session(void *sym_cs) {
 }
 
 /* 回复候选行。spans 模式下每项为 "@C<覆盖字母数>:<文本>"，供前端部分选词。 */
-static void daemon_reply_cands(int got, int spans) {
+void daemon_reply_cands(int got, int spans) {
     if (got > 0) {
         fprintf(stderr, "[daemon] response=CAND count=%d iterator=%#lx\n", g_ct_n, g_cur_it);
         char *buf = NULL;
@@ -2272,7 +2264,7 @@ static void daemon_reply_cands(int got, int spans) {
 }
 
 /* 调用官方 select_candidate：当前候选缓存 g_ct/g_cid 中第 idx 项。 */
-static void daemon_call_select(void *sym_sc, long sid, int idx) {
+void daemon_call_select(void *sym_sc, long sid, int idx) {
     if (!sym_sc || idx < 0 || idx >= g_ct_n) return;
     static JObj sel;
     memset(&sel, 0, sizeof sel);
@@ -2334,7 +2326,7 @@ static int cmd_fill(int block) {
 }
 
 /* 取下一行（不含换行）。block=0 时没有完整行立即返回 0；阻塞模式下 EOF 返回 0。 */
-static int cmd_read(char *line, size_t cap, int block) {
+int cmd_read(char *line, size_t cap, int block) {
     for (;;) {
         char *nl = memchr(g_in, '\n', g_in_len);
         if (nl) {
@@ -2350,14 +2342,14 @@ static int cmd_read(char *line, size_t cap, int block) {
 }
 
 /* 管道里是否已经有下一条完整的 B 命令（不消费）。 */
-static int cmd_next_is_batch(void) {
+int cmd_next_is_batch(void) {
     while (!memchr(g_in, '\n', g_in_len))
         if (!cmd_fill(0)) return 0;
     return g_in_len > 2 && g_in[0] == 'B' && g_in[1] == ' ';
 }
 
 /* 十六进制字符 → 0..15，非法返回 -1。 */
-static int hexv(char c) {
+int hexv(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -2365,14 +2357,14 @@ static int hexv(char c) {
 }
 
 /* T9 按键组：唯一字母表，按数字键 '2'..'9' 索引。 */
-static const char *t9_group(int digit) {
+const char *t9_group(int digit) {
     static const char *g[8] = {
         "abc","def","ghi","jkl","mno","pqrs","tuv","wxyz"
     };
     return (digit >= '2' && digit <= '9') ? g[digit - '2'] : NULL;
 }
 
-static char *hex_to_alloc(const char *tok) {
+char *hex_to_alloc(const char *tok) {
     if (!tok || !strcmp(tok, "-")) return strdup("");
     size_t n = strlen(tok);
     if (n & 1) return NULL;
@@ -2393,7 +2385,7 @@ static char *hex_to_alloc(const char *tok) {
  * engine/b.java:1419 D0 -> WxhldApi.set_text_around_cursor（reason 取
  * TextAroundCursorChangeReason；输入框切换=6）。会话重建后客户端会按新 session
  * 重发同一上下文，这里同样在 C 重建后重放。 */
-static void daemon_apply_context(void *h, long sid) {
+void daemon_apply_context(void *h, long sid) {
     if (!g_tac_valid || !sid) return;
     void *fn = dlsym(h, "_Z22set_text_around_cursorP7_JNIEnvP8_jobjectlS2_i");
     if (!fn) fn = dlsym(h, "set_text_around_cursor");
@@ -2408,9 +2400,8 @@ static void daemon_apply_context(void *h, long sid) {
 }
 
 /* ---------- daemon 主循环 ---------- */
-#include "daemon_protocol.h"
 
-static int harness_net_login(void *h, const char *device_code) {
+int harness_net_login(void *h, const char *device_code) {
     void *initn = dlsym(h, "_Z12init_networkP7_JNIEnvP8_jobjectP8_jstring");
     void *login = dlsym(h, "_Z13network_loginP7_JNIEnvP8_jobjectS2_");
     if (!login) return -1;

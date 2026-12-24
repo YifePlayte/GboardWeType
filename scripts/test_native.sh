@@ -9,5 +9,7 @@ trap 'rm -f "$OUT"' EXIT
 "$CC" -std=c11 -O1 -g -Wno-discarded-qualifiers \
   -I"$ROOT/app/src/main/cpp" \
   "$ROOT/app/src/testNative/jinterop_test.c" \
+  "$ROOT/app/src/main/cpp/fake_jni_table.c" \
+  "$ROOT/app/src/main/cpp/daemon_protocol.c" \
   -o "$OUT" -ldl -lpthread -lm
 "$OUT"

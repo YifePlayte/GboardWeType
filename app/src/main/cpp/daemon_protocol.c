@@ -1,10 +1,7 @@
-#ifndef WETYPE_DAEMON_PROTOCOL_H
-#define WETYPE_DAEMON_PROTOCOL_H
+#define _GNU_SOURCE
+#include "jinterop_internal.h"
 
-/* Daemon line-protocol command loop (included by jinterop.c after daemon
- * state/helpers and the fake JNI table are declared). */
-
-static void run_daemon(void *h, long sid) {
+void run_daemon(void *h, long sid) {
     {   /* 回收配置：宽限期、开关、诊断；daemon 启动前的登记项永不回收 */
         const char *e;
         if ((e = getenv("WETYPE_GC_MS")) && *e) g_gc_grace_ms = atol(e);
@@ -793,4 +790,3 @@ static void run_daemon(void *h, long sid) {
 
 /* Engine network login through the official libime_net stack. */
 
-#endif /* WETYPE_DAEMON_PROTOCOL_H */
