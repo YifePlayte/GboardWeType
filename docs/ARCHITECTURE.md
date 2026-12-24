@@ -51,7 +51,7 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
 
 ### WeTypeKernel 解耦边界（已完成）
 
-- **Gboard 适配层 `WeTypeKernel`**（约 971 行）：
+- **Gboard 适配层 `WeTypeKernel`**（约 964 行）：
   - 生命周期与兼容性检查、引擎/云端 receiver、DexKit 反射与 Gboard hook 注册/回调。
   - 只把按键/候选/提交/生命周期事件转发给 `WeTypeCompositionController`，自身不再持有组合缓冲、候选状态、分页或 feed/main 管线。
 - **组合控制器 `WeTypeCompositionController`**（约 1140 行）：

@@ -1,6 +1,7 @@
 # GboardWeType 剩余技术债计划
 
 > 不含 CI 启用事项（`.github/workflows/ci.yml.disabled` 待仓库配置 secrets 后单独处理）。
+> 文中设备A为可修改测试设备，设备B为仅安装更新/只读设备。
 
 ## Phase 0：验证与收尾（低风险，先做）
 
@@ -31,7 +32,7 @@
 
 ## Phase 3：拆巨型文件与兼容层
 
-- [x] **拆 `WeTypeKernel`**：已拆出 `WeTypeCloudRuntime`（云生命周期/广播桥/推送/设备组/运行诊断）、`WeTypeCandidateRenderer`（候选对象构建/反射检查）、`WeTypeInputAdapter`（按键解析/会话 profile/输入上下文）、`WeTypeShellFormatter`（显示/分隔符/T9/切片纯函数）、`WeTypeShellState`（组合缓冲与 drop_last 回删状态协调）、`WeTypeCandidatePaging`（候选分页状态机）与 `WeTypeEngineConfig`；`WeTypeKernel` 保留 Gboard hook 绑定与组合流程编排。
+- [x] **拆 `WeTypeKernel`**：已拆出 `WeTypeCloudRuntime`（云生命周期/广播桥/推送/设备组/运行诊断）、`WeTypeCandidateRenderer`（候选对象构建/反射检查）、`WeTypeInputAdapter`（按键解析/会话 profile/输入上下文）、`WeTypeShellFormatter`（显示/分隔符/T9/切片纯函数）、`WeTypeShellState`（组合缓冲与 drop_last 回删状态协调）、`WeTypeCandidatePaging`（候选分页状态机）与 `WeTypeEngineConfig`；`WeTypeKernel` 最终只保留 Gboard hook/生命周期适配层（组合流程迁入控制器见 Phase 5C）。
 - [x] **拆 `ClipboardSync`**：状态决策在 `ClipboardPolicy`/`MediaTaskGate`，媒体传输/加解密在 `ClipboardMedia`，MediaStore 存储在 `ClipboardImageStore`；`ClipboardSync` 只保留同步编排与剪贴板应用。
 - [x] **拆 `WeChatPairing`**：codec/transport/identity/API 已拆分：`WeChatCodec`（编解码/签名）、`WeChatTransport`（HTTP）、`WeChatIdentity` + `WeChatIdentityManager`（身份模型/注册/配对/迁移）、`WeChatPairing`（4814 API facade），协议常量统一在 `WeTypeProtocol`。
 - [x] **拆 `jinterop.c`**：已拆出 `fake_jni_types.h`（JNI 类型）、`fake_jni_table.c`（JNI 函数表）、`daemon_candidates.c`（候选缓存/过滤/云端合并/拉取等待/会话辅助）、`candidate_queue.h`/`candidate_cache.h`（队列/候选缓存）、`line_protocol.h`、`daemon_protocol.c`（命令循环）、`fuzzy_pinyin.h`；跨单元共享声明在 `jinterop_internal.h`，网络/COS 桥在 `jni_bridge.c`/`cos_download.h`。
@@ -58,7 +59,7 @@
 
 ### 5B 自动化测试与设备回归
 
-- [x] **核心设备回归脚本**：新增 `scripts/regression_test_device.sh`（`DEVICE_SERIAL`/`CONFIRM_TEST_DEVICE=1`，不触碰设备B）：安装 APK、UI smoke、定位并操作导入官方 APK、重启 Gboard 校验 `WeType engine ready`/`WeType kernel ready`/`runtime-status.json`、T9 `nihao` 输入选首候选并校验 WeType 提交日志与输入框文本、清除导入并检查 guest/prefs 无残留、恢复原输入法。设备A实跑 `ALL REGRESSION CHECKS PASSED`；MediaStore/剪贴板图片仍沿用 Phase 0 的临时 helper 手工回归，不把 helper APK 放入仓库。
+- [x] **核心设备回归脚本**：新增 `scripts/regression_test_device.sh`（`DEVICE_SERIAL`/`CONFIRM_TEST_DEVICE=1`，不触碰设备B）：安装 APK、UI smoke、导入官方 APK、重启 Gboard 校验 `WeType engine ready`/`WeType kernel ready`/`runtime-status.json`、T9/26 键输入、回删、空格提交、联想条、删除、标点、清除导入并检查 guest/prefs 无残留、恢复原输入法与 subtype 历史。设备A实跑 `ALL REGRESSION CHECKS PASSED`；MediaStore/剪贴板图片仍沿用临时 helper 手工回归，不把 helper APK 放入仓库。
   - 验收：一条命令可在设备A重复执行并输出 PASS/FAIL 与清理结果。
 - [x] **Native 协议单测**：`jinterop_test.c` 增加命令协议测试（`cmd_read`/`cmd_next_is_batch` 非阻塞读取、半行/长行截断、`hexv`/`hex_to_alloc`/`t9_group` 边界），`:app:testNative` 覆盖基础分支与异常输入。
 - [x] **模块 UI 配对端到端**：已用临时双身份在设备A验证模块设置页首次无身份配对流程（`oauth_pubkey_v2 → gen_uin_v2 → 匹配码 → bind → 确认 → 设备组`），临时身份/文件已清理恢复。
@@ -67,9 +68,9 @@
 
 ### 5C 残余文件拆分
 
-- [x] **`WeTypeKernel` 解耦准备**：新增 `WeTypeShellState.planCommit`/`rawCommitText`/`clearComposition`（提交模式规划、分段转换与回删状态协调，单测覆盖 finish/partial/full/覆盖选词/清空）与 `WeTypeKeyRouter`（`SoftKey + WeTypeKeyActions + hasComposition → WeTypeKeyCommand`，单测覆盖数字/字母/大写/空格/删除/回车/分词/阅读列/标点）；新增 `WeTypeEditorHost`（InputConnection 提交/组合/上下文/双击空格句号）、`WeTypeCandidateHost`（OutputProcessor consumer/候选与联想发布/分页 holder 反射）两个窄宿主端口与 `WeTypeCompositionPipeline`（feed/main 串行、pending commit/context、`postAfterFeeds` 选择/联想回调，单测覆盖 partial/full/association/代际失效/清空）；`WeTypeKernel` 降到约 2088 行，`WeTypeShellState`/`WeTypeKeyRouter`/`WeTypeCandidatePaging`/`WeTypeCompositionPipeline` 均可独立单测；`docs/ARCHITECTURE.md` 已记录解耦边界。
+- [x] **`WeTypeKernel` 解耦准备**：新增 `WeTypeShellState.planCommit`/`rawCommitText`/`clearComposition`（提交模式规划、分段转换与回删状态协调，单测覆盖 finish/partial/full/覆盖选词/清空）与 `WeTypeKeyRouter`（`SoftKey + WeTypeKeyActions + hasComposition → WeTypeKeyCommand`，单测覆盖数字/字母/大写/空格/删除/回车/分词/阅读列/标点）；新增 `WeTypeEditorHost`（InputConnection 提交/组合/上下文/双击空格句号）、`WeTypeCandidateHost`（OutputProcessor consumer/候选与联想发布/分页 holder 反射）两个窄宿主端口与 `WeTypeCompositionPipeline`（feed/main 串行、pending commit/context、`postAfterFeeds` 选择/联想回调，单测覆盖 partial/full/association/代际失效/清空）；`WeTypeKernel` 阶段一完成后约 2088 行（后续迁入控制器，见下项），`WeTypeShellState`/`WeTypeKeyRouter`/`WeTypeCandidatePaging`/`WeTypeCompositionPipeline` 均可独立单测；`docs/ARCHITECTURE.md` 已记录解耦边界。
   - 验收：JVM 单测覆盖新增状态、路由与提交管线分支，Gboard 输入回归通过（已完成）。
-- [x] **拆 `WeTypeKernel` 组合流程**：新增 `WeTypeCompositionController`（约 1140 行）承接组合状态、按键分发、append/backspace/commitShell/fetch、候选/联想状态、分页预取、云候选事件与输入会话生命周期；控制器不直接依赖 `GboardRefs`/反射/候选渲染器，Gboard 动作码/标点/阅读列/候选对象构建下沉到 `WeTypeCandidateHost`。`WeTypeKernel` 缩到约 971 行，只保留 Gboard 兼容/生命周期、DexKit/反射、hook 注册/回调、云端 receiver 与适配转发。组合控制器复用 `WeTypeShellState`/`WeTypeKeyRouter`/`WeTypeCandidatePaging`/`WeTypeCompositionPipeline`/`WeTypeEditorHost`/`WeTypeCandidateHost`。JVM 单测、native 测试、lint、release 构建与设备A全量回归通过。
+- [x] **拆 `WeTypeKernel` 组合流程**：新增 `WeTypeCompositionController`（约 1140 行）承接组合状态、按键分发、append/backspace/commitShell/fetch、候选/联想状态、分页预取、云候选事件与输入会话生命周期；控制器不直接依赖 `GboardRefs`/反射/候选渲染器，Gboard 动作码/标点/阅读列/候选对象构建下沉到 `WeTypeCandidateHost`。`WeTypeKernel` 缩到约 964 行，只保留 Gboard 兼容/生命周期、DexKit/反射、hook 注册/回调、云端 receiver 与适配转发。组合控制器复用 `WeTypeShellState`/`WeTypeKeyRouter`/`WeTypeCandidatePaging`/`WeTypeCompositionPipeline`/`WeTypeEditorHost`/`WeTypeCandidateHost`。JVM 单测、native 测试、lint、release 构建与设备A全量回归通过。
   - 验收：Gboard hook 注册、组合状态更新、候选发布边界清晰，真机输入回归通过（已完成）。
 - [x] **将 jinterop 静态包含块转为真实编译单元**：新增 `jinterop_internal.h` 集中声明跨单元共享状态/函数；原 `fake_jni_table.h`/`daemon_protocol.h` 转为 `fake_jni_table.c`/`daemon_protocol.c`，`cos_download.h` 的跨单元入口同步去掉 `static`，CMake 与 `scripts/test_native.sh` 按独立编译单元构建并删除旧头文件。`:app:testNative`、`:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleRelease` 通过；设备A真机回归通过（导入/引擎启动/T9 输入/清除）。
   - 验收：CMake 多文件编译通过，native 测试与真机引擎启动正常（已完成）。
@@ -81,6 +82,8 @@
 
 ### 5D 质量门禁与仓库收尾
 
+- [x] **仓库脱敏与测试脚本泛化**：清理历史文档/测试 fixtures 中真实 UIN、设备码、组 ID、匹配码、本地绝对路径、真机型号与测试包名；`scripts/deploy_test_device.sh`/`regression_test_device.sh` 强制显式 `DEVICE_SERIAL`；文档测试设备泛化为设备A/设备B。
+  - 验收：当前跟踪文件扫描无真实身份凭据与本地绝对路径；JVM/native/lint 测试通过。
 - [ ] **detekt/ktlint 门禁**：接入 Gradle 插件、生成基线/配置并加入 `:app:check` 与 CI 模板；刷新依赖锁/校验元数据。
   - 验收：`:app:check` 同时运行单测、native 测试、lint、detekt/ktlint。
 - [x] **插件版本目录化**：根项目 AGP/Kotlin 插件改为 `libs.plugins.*` alias，版本统一在 `gradle/libs.versions.toml`；依赖/插件版本单一来源。
@@ -93,26 +96,27 @@
 - [x] **分支策略**：已删除旧 `master`（`27a4ce8`）并将 `clean` 重命名为 `master`，仓库仅保留单一 `master` 分支。
 - [ ] **CI 启用**：`.github/workflows/ci.yml.disabled` 改名启用并配置四个签名 secrets（`SIGNING_KEYSTORE_BASE64`/`SIGNING_STORE_PASSWORD`/`SIGNING_KEY_ALIAS`/`SIGNING_KEY_PASSWORD`）。
 - [ ] **正式签名 release 验证**：提供 keystore 环境变量后构建并 `apksigner verify --print-certs`；验证完成后删除仓库外备份 bundle。
+- [ ] **Git 历史脱敏**：当前工作树已脱敏，但历史提交中仍含旧 UIN/设备码/组 ID/本地路径等；公开推送 GitHub 前需确认是否用 `git filter-repo`/BFG 重写历史（会改变 commit hash）。
 
 ## 剩余项评估（当前停止继续优化的边界）
 
 - **5B 输入级设备回归 / UI 配对端到端**：已新增 `regression_test_device.sh` 覆盖安装/UI/导入/引擎启动/T9+26 键输入/回删/空格提交/联想条/删除/标点/清除/恢复；MediaStore 与剪贴板图片仍依赖临时 helper APK，配对 UI 自动化依赖界面文案，待 CI/设备农场或真实需求出现时再扩展。
 - **5C 更深拆分**：`WeTypeKernel` 组合流程已迁入 `WeTypeCompositionController`，Kernel 仅保留 Gboard hook/反射/生命周期适配；`WeTypeShellState`/`WeTypeKeyRouter`/`WeTypeCandidatePaging`/`WeTypeCompositionPipeline` 均可单测，编辑器/候选输出走窄宿主端口；`jinterop.c` 约 1355 行，JNI 表/命令协议/候选会话管理均为独立编译单元，`daemon_candidates.c` 约 1380 行且职责内聚；`ClipboardSync` 已拆出 Policy/Media/ImageStore/Transfer 并消除重复上传编排。剩余工作主要是设备回归维护（当前设备A脚本覆盖 T9/26 键/回删/空格提交/联想/删除/标点/清除），无需继续为拆而行拆。
 - **5D detekt/ktlint**：会新增插件依赖、校验元数据和大基线；当前 `:app:check` 已包含 JVM 单测、native 测试与 Android lint，暂不叠加额外风格门禁。
-- **5E CI/正式签名/bundle**：需要用户确认或提供 secrets/keystore，无法由助手单方面决定。
+- **5E CI/正式签名/bundle/Git 历史脱敏**：需要用户确认或提供 secrets/keystore，并决定是否重写历史，无法由助手单方面决定。
 
 ## 建议执行顺序
 
-1. Phase 0–4（已完成）
+1. Phase 0–4（除外部 bundle 确认外已完成）
 2. Phase 5A（静默失败与诊断补齐）
 3. Phase 5B（自动化测试与设备回归）
 4. Phase 5C（残余文件拆分）
 5. Phase 5D（质量门禁与仓库收尾）
-6. Phase 5E（需确认：CI、正式签名/bundle）
+6. Phase 5E（需确认：CI、正式签名/bundle、Git 历史脱敏）
 
 ## 需要确认的点
 
 - 许可证已采用 GPL-3.0。
 - 剪贴板发送端已用现有设备组完成真机验证（测试图片可能短时同步到设备B）。
--设备B已更新到 `20261224.54`（仅安装更新/只读，默认 Gboard 未变）。
-- Phase 5E 的 CI 启用、正式签名 keystore 与外部 bundle 删除时机。
+- 设备B已更新到 `20261224.56`（仅安装更新/只读，默认 Gboard 未变）。
+- Phase 5E 的 CI 启用、正式签名 keystore、外部 bundle 删除时机与 Git 历史重写。
