@@ -28,6 +28,7 @@
 - [ ] **状态机单测**：从 `ClipboardSync`/`DeviceGroupSync` 抽纯状态逻辑，覆盖版本推进、自消息过滤、回环抑制、媒体队列、清除。
 - [ ] **Android 测试**：在 设备A 做 MediaStore 写入/清理、剪贴板图片设置、导入/清除路径的 instrumentation 或脚本化回归。
 - [ ] **Native 测试**：为 `jinterop.c` 的队列/行协议/候选缓存抽可测试 C 单元，补队列溢出/iterator 释放压力测试。
+- [ ] **新身份注册路径排查**：临时新身份调用 `/oauth_pubkey_v2` 返回 `400 invalid request parameter`（脚本复刻 WeChatPairing 请求）；需确认是服务端校验/字段变化还是请求构造问题，并验证无已有身份的首次配对流程。
 
 ## Phase 3：拆巨型文件与兼容层
 
