@@ -25,9 +25,8 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 │   ├── WeTypeKeyRouter（Gboard SoftKey + 动作码 → 组合命令）
 │   ├── WeTypeCandidatePaging（候选预取/翻页/结束状态机）
 │   ├── WeTypeEngineConfig（模块开关/宿主状态 → 引擎 option）
-│   ├── WeTypeCloudRuntime（推送/设备组/广播/运行诊断）
-│   └── GboardCompatibility（版本检查，失败禁用内核并提示）
-├── DexKitCache：解析 Gboard 内部类与字段
+│   └── WeTypeCloudRuntime（推送/设备组/广播/运行诊断）
+├── DexKitCache：结构化解析 Gboard 内部类/字段/动作表（不按版本硬禁用）
 ├── RuntimeDiagnostics：统一写入 guest runtime-status.json
 ├── EngineDaemon + NativeEngine (JNI)
 │   ├── libgwt_engine.so：fake-JNI harness (jinterop.c / jni_bridge.c)
@@ -52,10 +51,10 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
 
 ### WeTypeKernel 解耦边界（已完成）
 
-- **Gboard 适配层 `WeTypeKernel`**（约 977 行）：
+- **Gboard 适配层 `WeTypeKernel`**（约 971 行）：
   - 生命周期与兼容性检查、引擎/云端 receiver、DexKit 反射与 Gboard hook 注册/回调。
   - 只把按键/候选/提交/生命周期事件转发给 `WeTypeCompositionController`，自身不再持有组合缓冲、候选状态、分页或 feed/main 管线。
-- **组合控制器 `WeTypeCompositionController`**（约 1175 行）：
+- **组合控制器 `WeTypeCompositionController`**（约 1140 行）：
   - 持有组合 shell、候选/联想状态、分页状态、engine input/reading 状态与云候选事件。
   - 承接按键分发、append/backspace/commit/fetch、候选/联想发布、分页预取与引擎事件。
   - 不直接依赖 `GboardRefs`、Gboard 反射或候选渲染器；只通过窄端口与纯状态组件工作：`WeTypeShellState`、`WeTypeKeyRouter`、`WeTypeCandidatePaging`、`WeTypeCompositionPipeline`、`WeTypeEditorHost`、`WeTypeCandidateHost`。
@@ -81,9 +80,10 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
 1. `EnginePage` 选择官方 APK → `EngineImport.importFromUri` 计算 SHA-256，校验
    `EngineSpecs` 白名单，复制到模块私有目录，通过 `PrivilegedFs`/`RootShell` 推送到
    Gboard guest 目录并重启 Gboard。
-2. Gboard 启动时 `WeTypeKernel.setup` 检查导入标记与 `GboardCompatibility` 版本；
-   不支持的 Gboard 版本写入 `runtime-status.json` 并直接禁用内核。`EngineDaemon`
-   在进程内解压 APK、调用 `EnginePatcher` 修补库并加载 `NativeEngine`。
+2. Gboard 启动时 `WeTypeKernel.setup` 检查导入标记，再用 `DexKitCache` 结构化解析
+   目标类/字段/Hook 签名；解析失败写入 `runtime-status.json` 并释放内核，个别 Hook
+   失败记录到 `hookFailures` 后继续运行。`EngineDaemon` 在进程内解压 APK、调用
+   `EnginePatcher` 修补库并加载 `NativeEngine`。
 3. `RuntimeDiagnostics` 统一原子写入 `runtime-status.json`
    （`hookFailures`/`engineReady`/`lastError`/`issues`）；首页状态卡与「自动学习」页
    展示降级/错误/问题列表，恢复后清除对应问题。
@@ -127,7 +127,7 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
 
 ## 已知边界
 
-- Gboard hook 仅对验证过的 18.8.4 启用；其他版本禁用内核并在 UI 显示原因，需按
-  兼容清单验证后加入 `GboardCompatibility.SUPPORTED`。
+- Gboard hook 不按 `versionName` 硬禁用；18.8.4 为已验证基线，其他版本通过
+  DexKit 结构化解析尝试适配，解析/Hook 失败在模块首页与「自动学习」页可见。
 - 引擎补丁仅支持官方 4.0.2 APK 的固定偏移；新版本需重新分析并更新 `EngineSpecs`。
 - 导入/清除/读取 guest 状态仍依赖 root（libsu）；无 root 时功能禁用并提示原因。

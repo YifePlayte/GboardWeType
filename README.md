@@ -90,7 +90,7 @@ apksigner verify --print-certs app/build/outputs/apk/release/GboardWeType-*.apk
 ## 已知限制
 
 - 引擎运行在 Gboard 进程内，内存与稳定性风险由 Gboard 进程承担。
-- Gboard hook 仅对验证过的 18.8.4 启用（见 `docs/GBOARD_COMPATIBILITY.md`）；未验证版本会直接禁用内核并在首页/同步状态页显示原因，Hook 失败会在「自动学习」页显示失败名称。
+- Gboard hook 通过 DexKit 结构化解析适配，不按版本号硬禁用；18.8.4 为已验证基线，其他版本的部分 Hook 失败会在模块首页/「自动学习」页显示（并弹出初始化异常 Toast）。
 - 引擎库补丁依赖官方 4.0.2 APK 的固定版本（SHA-256 校验），其他版本需补充 `EngineSpecs` 与补丁偏移。
 - 仅支持 `arm64-v8a`；导入/清除/重启依赖 root（libsu）。
 - 引擎与词库归腾讯所有，仓库不包含、不再分发；使用需遵守腾讯条款。

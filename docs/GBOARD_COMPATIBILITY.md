@@ -1,15 +1,24 @@
-# Gboard 兼容性矩阵与升级检查清单
+# Gboard 兼容性与故障诊断
 
-Gboard 内部类名、字段名和混淆名随版本变化。内核在加载前检查宿主
-`versionName`；未验证版本会直接禁用内核，并在模块首页/同步状态页显示
-`Unsupported Gboard version ...`，不会安装半套 Hook。
+Gboard 内部类名、字段名和混淆名随版本变化。本模块**不按 `versionName` 硬性禁用内核**：
+启动时始终通过 `DexKitCache` 结构化解析目标类、字段、键码/标点表与 Hook 签名，能解析
+多少就安装多少 Hook。
+
+## 失败如何呈现
+
+- DexKit 解析失败或元数据/模块 APK 不可用时，Gboard 进程释放内核，并把
+  `hookFailures`/`lastError` 写入 guest `runtime-status.json`。
+- 解析成功但个别 Hook 未找到时，其余 Hook 继续工作；失败名称累计到 `hookFailures`。
+- 模块首页状态卡与「自动学习」页展示 `hookFailures`、`engineError` 与 `issues`；
+  首页加载到初始化异常时会弹出一次 Toast 提示，详情仍以状态卡为准。
+- `logcat -s GboardWeType:*` 保留 `WeType kernel ready/degraded/released` 等诊断日志。
 
 ## 兼容矩阵
 
 | Gboard 版本 | 状态 | 说明 |
 | --- | --- | --- |
-| 18.8.4（含 `18.8.4.<build>-<variant>`） | 已验证 | 当前发布基线；DexKit 结构化解析 + 18.8.4 字段/动作表 |
-| 其他版本 | 未验证，禁用 | 需按下方清单验证后加入 `GboardCompatibility.SUPPORTED` |
+| 18.8.4（含 `18.8.4.<build>-<variant>`） | 已验证基线 | 当前发布基线；DexKit 结构化解析 + 18.8.4 字段/动作表 |
+| 其他版本 | 尝试结构化适配 | 不按版本禁用；DexKit 能解析的 Hook 正常安装，失败项在模块 UI 显示 |
 
 ## 升级检查清单
 
@@ -21,11 +30,11 @@ Gboard 内部类名、字段名和混淆名随版本变化。内核在加载前�
    - `ProcessorBasedIme` 与 `AbstractIme` 的键事件分发签名；
    - 键码表 `READING_TEXT_SELECT` / `PLAIN_TEXT` / `ALPHABET` / `CLEAR_ALL` 等；
    - 标点表 `SparseIntArray` / `SparseArray` 与引号对。
-3. 在设备A安装模块并导入官方微信输入法 APK，重启 Gboard 后检查：
+3. 在测试设备安装模块并导入官方微信输入法 APK，重启 Gboard 后检查：
    - 首页状态卡不显示降级，`runtime-status.json` 中 `hookFailures` 为空；
    - 26 键/9 键输入、候选、选词、删除、回车、滑行、联想、云候选正常；
    - `logcat -s GboardWeType:*` 出现 `WeType kernel ready` 与 `WeType engine ready`。
-4. 将验证过的版本加入 `GboardCompatibility.SUPPORTED`，更新本文件矩阵与
-   `GboardCompatibilityTest`，再提交发布。
-5. 若 Hook 失败或新版本无法验证：保留 `SUPPORTED` 不变，用户升级 Gboard 后
-   会看到明确禁用提示；不要通过放宽版本检查掩盖兼容问题。
+4. 若新版出现 Hook 失败或功能异常，根据模块首页/自动学习页显示的失败名称和
+   logcat 更新 `DexKitCache` 定位条件/字段表，补测试或设备回归后提交发布。
+5. 不要重新引入按版本号禁用整套内核的逻辑；版本差异应由结构解析和可见的
+   运行时诊断处理。

@@ -35,7 +35,7 @@
 - [x] **拆 `ClipboardSync`**：状态决策在 `ClipboardPolicy`/`MediaTaskGate`，媒体传输/加解密在 `ClipboardMedia`，MediaStore 存储在 `ClipboardImageStore`；`ClipboardSync` 只保留同步编排与剪贴板应用。
 - [x] **拆 `WeChatPairing`**：codec/transport/identity/API 已拆分：`WeChatCodec`（编解码/签名）、`WeChatTransport`（HTTP）、`WeChatIdentity` + `WeChatIdentityManager`（身份模型/注册/配对/迁移）、`WeChatPairing`（4814 API facade），协议常量统一在 `WeTypeProtocol`。
 - [x] **拆 `jinterop.c`**：已拆出 `fake_jni_types.h`（JNI 类型）、`fake_jni_table.c`（JNI 函数表）、`daemon_candidates.c`（候选缓存/过滤/云端合并/拉取等待/会话辅助）、`candidate_queue.h`/`candidate_cache.h`（队列/候选缓存）、`line_protocol.h`、`daemon_protocol.c`（命令循环）、`fuzzy_pinyin.h`；跨单元共享声明在 `jinterop_internal.h`，网络/COS 桥在 `jni_bridge.c`/`cos_download.h`。
-- [x] **Gboard 兼容层**：新增 `GboardCompatibility` 版本检测/兼容矩阵（已验证 18.8.4），不兼容版本写入 `runtime-status.json` 并在首页/同步状态页显示原因、直接禁用内核；新增 `docs/GBOARD_COMPATIBILITY.md` 升级检查清单与单测。
+- [x] **Gboard 兼容层**：改为 DexKit 结构化解析优先，不按 `versionName` 硬禁用内核（已验证基线 18.8.4）；DexKit/部分 Hook 失败写入 `runtime-status.json` 的 `hookFailures`/`lastError`/`issues`，在首页状态卡与「自动学习」页展示，并在首页初始化异常时弹出 Toast；新增 `docs/GBOARD_COMPATIBILITY.md` 升级检查清单。
 
 ## Phase 4：构建、发布与文档
 
@@ -69,7 +69,7 @@
 
 - [x] **`WeTypeKernel` 解耦准备**：新增 `WeTypeShellState.planCommit`/`rawCommitText`/`clearComposition`（提交模式规划、分段转换与回删状态协调，单测覆盖 finish/partial/full/覆盖选词/清空）与 `WeTypeKeyRouter`（`SoftKey + WeTypeKeyActions + hasComposition → WeTypeKeyCommand`，单测覆盖数字/字母/大写/空格/删除/回车/分词/阅读列/标点）；新增 `WeTypeEditorHost`（InputConnection 提交/组合/上下文/双击空格句号）、`WeTypeCandidateHost`（OutputProcessor consumer/候选与联想发布/分页 holder 反射）两个窄宿主端口与 `WeTypeCompositionPipeline`（feed/main 串行、pending commit/context、`postAfterFeeds` 选择/联想回调，单测覆盖 partial/full/association/代际失效/清空）；`WeTypeKernel` 降到约 2088 行，`WeTypeShellState`/`WeTypeKeyRouter`/`WeTypeCandidatePaging`/`WeTypeCompositionPipeline` 均可独立单测；`docs/ARCHITECTURE.md` 已记录解耦边界。
   - 验收：JVM 单测覆盖新增状态、路由与提交管线分支，Gboard 输入回归通过（已完成）。
-- [x] **拆 `WeTypeKernel` 组合流程**：新增 `WeTypeCompositionController`（约 1175 行）承接组合状态、按键分发、append/backspace/commitShell/fetch、候选/联想状态、分页预取、云候选事件与输入会话生命周期；控制器不直接依赖 `GboardRefs`/反射/候选渲染器，Gboard 动作码/标点/阅读列/候选对象构建下沉到 `WeTypeCandidateHost`。`WeTypeKernel` 缩到约 977 行，只保留 Gboard 兼容/生命周期、DexKit/反射、hook 注册/回调、云端 receiver 与适配转发。组合控制器复用 `WeTypeShellState`/`WeTypeKeyRouter`/`WeTypeCandidatePaging`/`WeTypeCompositionPipeline`/`WeTypeEditorHost`/`WeTypeCandidateHost`。JVM 单测、native 测试、lint、release 构建与设备A全量回归通过。
+- [x] **拆 `WeTypeKernel` 组合流程**：新增 `WeTypeCompositionController`（约 1140 行）承接组合状态、按键分发、append/backspace/commitShell/fetch、候选/联想状态、分页预取、云候选事件与输入会话生命周期；控制器不直接依赖 `GboardRefs`/反射/候选渲染器，Gboard 动作码/标点/阅读列/候选对象构建下沉到 `WeTypeCandidateHost`。`WeTypeKernel` 缩到约 971 行，只保留 Gboard 兼容/生命周期、DexKit/反射、hook 注册/回调、云端 receiver 与适配转发。组合控制器复用 `WeTypeShellState`/`WeTypeKeyRouter`/`WeTypeCandidatePaging`/`WeTypeCompositionPipeline`/`WeTypeEditorHost`/`WeTypeCandidateHost`。JVM 单测、native 测试、lint、release 构建与设备A全量回归通过。
   - 验收：Gboard hook 注册、组合状态更新、候选发布边界清晰，真机输入回归通过（已完成）。
 - [x] **将 jinterop 静态包含块转为真实编译单元**：新增 `jinterop_internal.h` 集中声明跨单元共享状态/函数；原 `fake_jni_table.h`/`daemon_protocol.h` 转为 `fake_jni_table.c`/`daemon_protocol.c`，`cos_download.h` 的跨单元入口同步去掉 `static`，CMake 与 `scripts/test_native.sh` 按独立编译单元构建并删除旧头文件。`:app:testNative`、`:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleRelease` 通过；设备A真机回归通过（导入/引擎启动/T9 输入/清除）。
   - 验收：CMake 多文件编译通过，native 测试与真机引擎启动正常（已完成）。

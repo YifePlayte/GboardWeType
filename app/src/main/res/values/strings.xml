@@ -7,6 +7,7 @@
     <string name="module_status_no_engine">WeType APK not imported</string>
     <string name="module_status_no_engine_desc">Import the official WeType APK in WeType engine below to enable all features</string>
     <string name="module_status_degraded">Some features are degraded</string>
+    <string name="module_status_init_failed_toast">Initialization issue; see the status card for details</string>
     <string name="module_status_engine_error">Engine: %1$s</string>
     <string name="module_status_issue">Issues: %1$s</string>
     <string name="module_status_hook_failures">Hooks not installed: %1$s</string>

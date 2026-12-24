@@ -1,5 +1,6 @@
 package com.yifeplayte.gboardwetype.activity.pages
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -75,6 +76,20 @@ fun HomePage(
             withContext(Dispatchers.IO) { EngineImport.readRuntimeStatus() }
         } else {
             null
+        }
+    }
+    var lastNotifiedDetail by remember { mutableStateOf("") }
+    LaunchedEffect(runtimeStatus, startupIssues) {
+        val status = runtimeStatus
+        val issues = status?.issues.orEmpty() + startupIssues
+        val detail = buildString {
+            if (!status?.engineError.isNullOrBlank()) append(status?.engineError)
+            status?.hookFailures.orEmpty().takeIf { it.isNotEmpty() }?.let { append(it.joinToString(",")) }
+            if (issues.isNotEmpty()) append(issues.joinToString("\n") { "${it.source}:${it.message}" })
+        }
+        if (detail.isNotBlank() && detail != lastNotifiedDetail) {
+            lastNotifiedDetail = detail
+            Toast.makeText(context, R.string.module_status_init_failed_toast, Toast.LENGTH_LONG).show()
         }
     }
 

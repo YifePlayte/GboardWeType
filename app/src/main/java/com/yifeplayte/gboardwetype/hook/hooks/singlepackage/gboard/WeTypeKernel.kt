@@ -7,7 +7,6 @@ import android.os.Handler
 import android.os.Looper
 import com.yifeplayte.gboardwetype.hook.hooks.BaseHook
 import com.yifeplayte.gboardwetype.hook.utils.DexKitCache
-import com.yifeplayte.gboardwetype.hook.utils.GboardCompatibility
 import com.yifeplayte.gboardwetype.hook.utils.GboardRefs
 import com.yifeplayte.gboardwetype.hook.utils.Log
 import com.yifeplayte.gboardwetype.hook.utils.ModuleApk
@@ -110,6 +109,7 @@ object WeTypeKernel : BaseHook() {
 
     private fun hookFailure(name: String, t: Throwable) {
         hookFailures.add(name)
+        weTypeEngine?.setHookFailures(hookFailures)
         Log.w("WeType hook failed: $name", t)
     }
 
@@ -178,13 +178,6 @@ object WeTypeKernel : BaseHook() {
             return
         }
         val hostVersion = hostVersion(context)
-        val compatibility = GboardCompatibility.check(hostVersion)
-        if (!compatibility.supported) {
-            writeRuntimeStatus(baseDir, emptyList(), compatibility.message)
-            releaseRuntime(context, "unsupported Gboard $hostVersion", clearClipboard = false)
-            Log.lsposedWarn("WeType kernel disabled: ${compatibility.message}")
-            return
-        }
         runtimeActive = true
         cloudRuntime = WeTypeCloudRuntime(context, baseDir) { weTypeEngine }.also { it.start() }
         Log.i("WeType kernel init Gboard version=$hostVersion")
