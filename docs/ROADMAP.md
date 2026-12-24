@@ -58,7 +58,7 @@
 
 ### 5B 自动化测试与设备回归
 
-- [ ] **设备回归脚本**：新增参数化脚本（`DEVICE_SERIAL`，默认仅测试设备），覆盖安装、导入/清除路径、MediaStore 写入/清理、剪贴板图片设置与日志断言；不触碰共享设备组。
+- [x] **核心设备回归脚本**：新增 `scripts/regression_test_device.sh`（`DEVICE_SERIAL`/`CONFIRM_TEST_DEVICE=1`，不触碰 设备B）：安装 APK、UI smoke、定位并操作导入官方 APK、重启 Gboard 校验 `WeType engine ready`/`WeType kernel ready`/`runtime-status.json`、清除导入并检查 guest/prefs 无残留、恢复原输入法。设备A 实跑 `ALL REGRESSION CHECKS PASSED`；MediaStore/剪贴板图片仍沿用 Phase 0 的临时 helper 手工回归，不把 helper APK 放入仓库。
   - 验收：一条命令可在 设备A 重复执行并输出 PASS/FAIL 与清理结果。
 - [x] **Native 协议单测**：`jinterop_test.c` 增加命令协议测试（`cmd_read`/`cmd_next_is_batch` 非阻塞读取、半行/长行截断、`hexv`/`hex_to_alloc`/`t9_group` 边界），`:app:testNative` 覆盖基础分支与异常输入。
 - [ ] **模块 UI 配对端到端**：用临时双身份在 设备A 验证模块设置页首次无身份配对流程，结束后恢复/清理临时身份与设备组。
@@ -66,7 +66,7 @@
 
 ### 5C 残余文件拆分
 
-- [ ] **拆 `WeTypeKernel` 组合流程**：把 append/backspace/commit/fetch/候选分页等编排从 Gboard hook 绑定中抽成 `WeTypeCompositionController`（通过回调访问 Gboard 适配层），目标主文件 < 1500 行。
+- [ ] **拆 `WeTypeKernel` 组合流程**：已新增 `WeTypeEngineConfig`（开关/宿主状态映射到引擎）与真机回归脚本；append/backspace/commit/fetch/候选分页等组合编排仍与 Gboard hook 绑定，拆 `WeTypeCompositionController` 需先有稳定输入级自动化回归，当前风险仍高。
   - 验收：Gboard hook 注册、组合状态更新、候选发布边界清晰，真机输入回归通过。
 - [ ] **拆 `jinterop.c` 为真实编译单元**：把 `fake_jni_table.h`/`daemon_protocol.h` 的静态包含块整理为独立 `.c` + 内部头文件（共享状态用明确结构/接口），目标 `jinterop.c` < 1500 行。
   - 验收：CMake 多文件编译通过，native 测试与真机引擎启动正常。

@@ -19,6 +19,7 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 │   ├── WeTypeCandidateRenderer（候选对象构建/反射）
 │   ├── WeTypeInputAdapter（按键解析/会话 profile/输入上下文）
 │   ├── WeTypeShellFormatter / WeTypeShellState（组合显示与缓冲状态）
+│   ├── WeTypeEngineConfig（模块开关/宿主状态 → 引擎 option）
 │   ├── WeTypeCloudRuntime（推送/设备组/广播/运行诊断）
 │   └── GboardCompatibility（版本检查，失败禁用内核并提示）
 ├── DexKitCache：解析 Gboard 内部类与字段
@@ -98,8 +99,9 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
 - 验证命令：`./gradlew :app:testDebugUnitTest :app:testNative :app:lintDebug :app:assembleRelease`。
 - JVM 单测覆盖协议 fixtures、状态机、COS/加解密、用户词库快照、模糊音与兼容版本；
   `:app:testNative` 覆盖行协议/候选缓存/队列压力。
-- 真机回归：测试设备 设备A 导入官方 APK 冒烟、检查日志/同步状态/剪贴板图片，
-  测试后清除导入并恢复默认输入法；设备B 仅安装更新/只读。
+- 真机回归：`scripts/regression_test_device.sh` 自动执行安装、UI smoke、导入官方 APK、
+  启动校验、清除与恢复；MediaStore/剪贴板图片沿用临时 helper 手工回归。设备B
+  仅安装更新/只读。
 - Gboard 兼容矩阵见 `docs/GBOARD_COMPATIBILITY.md`，引擎升级见
   `docs/ENGINE_UPGRADE.md`。
 
