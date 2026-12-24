@@ -79,7 +79,7 @@
   - 验收：`:app:check` 同时运行单测、native 测试、lint、detekt/ktlint。
 - [x] **插件版本目录化**：根项目 AGP/Kotlin 插件改为 `libs.plugins.*` alias，版本统一在 `gradle/libs.versions.toml`；依赖/插件版本单一来源。
   - 验收：依赖与插件版本只有一个来源，升级步骤可复现。
-- [ ] **历史研究文档整理**：评估 `docs/research/` 哪些仍有效、哪些归档到 `docs/history/`，更新 README 文档树。
+- [x] **历史研究文档整理**：确认 `docs/research/` 属于 GboardCloudPinyin 时期历史资料，已归档到 `docs/history/research/`，README 文档树同步。
   - 验收：当前文档与历史资料边界清楚。
 
 ### 5E 需要确认的发布/分支事项

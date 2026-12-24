@@ -31,7 +31,7 @@ docs/
 ├── ENGINE_UPGRADE.md  微信输入法引擎升级检查清单
 ├── ROADMAP.md       剩余技术债与阶段计划
 ├── TODO.md          发布/CI 待办
-└── history/         开发与逆向历史归档（PLAN.md / ENGINE_CONTRACT.md）
+└── history/         开发与逆向历史归档（PLAN.md / ENGINE_CONTRACT.md / research/）
 .github/workflows/ci.yml.disabled  JVM/原生单测 + lint + release 构建模板（当前禁用）
 scripts/deploy_test_device.sh  仅测试设备的 LSPosed 部署脚本（需显式确认）
 scripts/test_native.sh  宿主机 C 测试（行协议/候选缓存/队列）
