@@ -378,7 +378,7 @@ object WeTypeKernel : BaseHook() {
         attempt: Int = 0,
     ) {
         if (!XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)) return
-        val ready = runCatching {
+        val started = runCatching {
             WeTypePush.initialize(
                 File(baseDir, "lib"),
                 File(baseDir, "work"),
@@ -387,11 +387,24 @@ object WeTypeKernel : BaseHook() {
                 onConnection = { connected ->
                     if (connected) ClipboardSync.onWsConnected()
                 },
+                onResult = { ready ->
+                    Log.i("WeType push -> $ready")
+                    if (!ready) schedulePushRetry(context, baseDir, identityJson, attempt)
+                },
             )
-        }.onFailure { Log.w("WeType push init failed", it) }
-            .getOrDefault(false)
-        Log.i("WeType push -> $ready")
-        if (ready) return
+        }.onFailure {
+            Log.w("WeType push init failed", it)
+        }.isSuccess
+        if (!started) schedulePushRetry(context, baseDir, identityJson, attempt)
+    }
+
+    private fun schedulePushRetry(
+        context: Context,
+        baseDir: File,
+        identityJson: String,
+        attempt: Int,
+    ) {
+        if (!XSharedPreferences.getBoolean(EngineGuest.PREF_IMPORTED, true)) return
         val delay = PUSH_RETRY_DELAYS.getOrElse(attempt) { PUSH_RETRY_MAX_DELAY_MS }
         Log.i("WeType push retry in ${delay}ms attempt=${attempt + 1}")
         mainHandler.postDelayed({
