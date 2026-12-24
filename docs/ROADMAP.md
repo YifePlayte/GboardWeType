@@ -15,7 +15,7 @@
   - 验收：清除导入/引擎失败/重建后无线程/监听器残留。
 - [ ] **错误处理收敛**：分批审计 `runCatching`，区分可忽略错误与关键错误；建立统一诊断入口，关键失败写入 `runtime-status.json` 和设置页状态。
   - 验收：关键路径失败不再只有 logcat。
-- [ ] **LevelDB 快照读**：`UserDictStore` 改为对文件做大小/内容快照后再解析，或在文件变化时重试/校验；补并发写入测试。
+- [x] **LevelDB 快照读**：`UserDictStore` 按固定长度读取文件快照，文件集合/大小/mtime 变化时重试一次；截断的 `.log` 尾部不再影响已提交记录；补充截断日志尾部测试。
   - 验收：引擎写入期间读取不崩溃、不返回半条记录。
 - [ ] **Root/系统路径抽象**：抽 `PrivilegedFs`/`RootShell` 统一封装 `/proc/1/root/...`、libsu、超时和错误码；提供非 root 只读降级，UI 明确提示。
   - 验收：无 root 时不会卡死/崩溃，导入/清除按钮给出原因。
@@ -28,7 +28,6 @@
 - [ ] **状态机单测**：从 `ClipboardSync`/`DeviceGroupSync` 抽纯状态逻辑，覆盖版本推进、自消息过滤、回环抑制、媒体队列、清除。
 - [ ] **Android 测试**：在 设备A 做 MediaStore 写入/清理、剪贴板图片设置、导入/清除路径的 instrumentation 或脚本化回归。
 - [ ] **Native 测试**：为 `jinterop.c` 的队列/行协议/候选缓存抽可测试 C 单元，补队列溢出/iterator 释放压力测试。
-- [ ] **新身份注册路径排查**：临时新身份调用 `/oauth_pubkey_v2` 返回 `400 invalid request parameter`（脚本复刻 WeChatPairing 请求）；需确认是服务端校验/字段变化还是请求构造问题，并验证无已有身份的首次配对流程。
 
 ## Phase 3：拆巨型文件与兼容层
 

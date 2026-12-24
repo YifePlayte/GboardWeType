@@ -3,6 +3,7 @@ package com.yifeplayte.gboardwetype.engine
 import com.yifeplayte.gboardwetype.hook.utils.cloud.Snappy
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 
 /**
@@ -50,51 +51,73 @@ internal object UserDictStore {
         val value: ByteArray,
     )
 
+    private fun snapshotSignature(dbDir: File): List<Triple<String, Long, Long>> =
+        dbDir.listFiles()
+            ?.filter { it.isFile && it.extension.lowercase() in setOf("ldb", "sst", "log") }
+            ?.map { Triple(it.name, it.length(), it.lastModified()) }
+            ?.sortedBy { it.first }
+            .orEmpty()
+
+    private fun readSnapshotBytes(file: File): ByteArray? = runCatching {
+        val length = file.length()
+        if (length <= 0L || length > Int.MAX_VALUE) return null
+        RandomAccessFile(file, "r").use { raf ->
+            val bytes = ByteArray(length.toInt())
+            raf.readFully(bytes)
+            bytes
+        }
+    }.getOrNull()
+
     fun read(workDir: File, limit: Int = MAX_LISTED): Snapshot? {
         val root = File(workDir, "userdict")
         if (!root.isDirectory) return null
         val dbDir = findLatestDatabase(root) ?: return Snapshot(0, emptyList())
-        val files = dbDir.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() in setOf("ldb", "sst", "log") }
-            ?.sortedBy { it.name }
-            ?: return Snapshot(0, emptyList())
 
-        val merged = HashMap<String, Entry>()
-        var syncInfoSeq = -1L
-        var syncInfoValue: ByteArray? = null
-        for (file in files) {
-            val entries = runCatching {
-                if (file.extension.equals("log", ignoreCase = true)) readLog(file)
-                else readTable(file)
-            }.getOrNull() ?: continue
-            for (entry in entries) {
-                if (entry.put && entry.key.contentEquals(SYNC_INFO_KEY.toByteArray(StandardCharsets.UTF_8))) {
-                    if (entry.seq >= syncInfoSeq) {
-                        syncInfoSeq = entry.seq
-                        syncInfoValue = entry.value
+        var result: Snapshot? = null
+        repeat(2) { attempt ->
+            val before = snapshotSignature(dbDir)
+            if (before.isEmpty()) return Snapshot(0, emptyList())
+            val merged = HashMap<String, Entry>()
+            var syncInfoSeq = -1L
+            var syncInfoValue: ByteArray? = null
+            for ((name, _, _) in before) {
+                val file = File(dbDir, name)
+                val bytes = readSnapshotBytes(file) ?: continue
+                val entries = runCatching {
+                    if (file.extension.equals("log", ignoreCase = true)) readLog(bytes)
+                    else readTable(bytes)
+                }.getOrNull() ?: continue
+                for (entry in entries) {
+                    if (entry.put && entry.key.contentEquals(SYNC_INFO_KEY.toByteArray(StandardCharsets.UTF_8))) {
+                        if (entry.seq >= syncInfoSeq) {
+                            syncInfoSeq = entry.seq
+                            syncInfoValue = entry.value
+                        }
+                        continue
                     }
-                    continue
+                    merge(merged, entry)
                 }
-                merge(merged, entry)
             }
-        }
-
-        val learned = merged.values
-            .asSequence()
-            .filter { !it.deleted }
-            .flatMap { it.words.asSequence() }
-            .filter { it.word.isNotBlank() }
-            .sortedWith(
-                compareByDescending<LearnedWord> { it.timestamp }
-                    .thenByDescending { it.seq }
-                    .thenBy { it.word }
+            val learned = merged.values
+                .asSequence()
+                .filter { !it.deleted }
+                .flatMap { it.words.asSequence() }
+                .filter { it.word.isNotBlank() }
+                .sortedWith(
+                    compareByDescending<LearnedWord> { it.timestamp }
+                        .thenByDescending { it.seq }
+                        .thenBy { it.word }
+                )
+                .toList()
+            result = Snapshot(
+                total = learned.size,
+                words = learned.take(limit.coerceAtLeast(0)),
+                syncInfo = syncInfoValue?.let(::parseSyncInfo),
             )
-            .toList()
-        return Snapshot(
-            total = learned.size,
-            words = learned.take(limit.coerceAtLeast(0)),
-            syncInfo = syncInfoValue?.let(::parseSyncInfo),
-        )
+            if (attempt == 0 && snapshotSignature(dbDir) != before) return@repeat
+            return result
+        }
+        return result
     }
 
     private fun findLatestDatabase(root: File): File? {
@@ -168,8 +191,7 @@ internal object UserDictStore {
         return out
     }
 
-    private fun readTable(file: File): List<RawEntry> {
-        val data = file.readBytes()
+    private fun readTable(data: ByteArray): List<RawEntry> {
         if (data.size < 48) return emptyList()
         if (leLong(data, data.size - 8) != TABLE_MAGIC) return emptyList()
         val footerStart = data.size - 48
@@ -258,8 +280,7 @@ internal object UserDictStore {
         return out
     }
 
-    private fun readLog(file: File): List<RawEntry> {
-        val data = file.readBytes()
+    private fun readLog(data: ByteArray): List<RawEntry> {
         val out = ArrayList<RawEntry>()
         var position = 0
         var pending: ByteArrayOutputStream? = null

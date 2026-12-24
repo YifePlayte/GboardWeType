@@ -75,6 +75,25 @@ class UserDictStoreTest {
     }
 
     @Test
+    fun truncatedLogTailStillReadsCommittedRecords() {
+        val work = Files.createTempDirectory("userdict").toFile()
+        try {
+            val db = File(work, "userdict/5/1000").apply { mkdirs() }
+            val key = "!v2u!ceshi".toByteArray()
+            val record = logRecord(
+                writeBatch(1, puts = listOf(key to record("测试", 1_700_000_200L))),
+            )
+            // Simulate an engine append that was interrupted mid-header.
+            File(db, "000001.log").writeBytes(record + byteArrayOf(0x12, 0x34, 0x56))
+            val snapshot = UserDictStore.read(work)!!
+            assertEquals(1, snapshot.total)
+            assertEquals("测试", snapshot.words.single().word)
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
     fun missingDatabaseReturnsNull() {
         val work = Files.createTempDirectory("userdict").toFile()
         try {
