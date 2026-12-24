@@ -37,6 +37,7 @@ import io.github.lingqiqi5211.ezhooktool.xposed.EzXposed
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHook
 import java.io.File
 import java.lang.reflect.Field
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.Volatile
@@ -81,22 +82,6 @@ object WeTypeKernel : BaseHook() {
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "GboardWeTypeCloud").apply { isDaemon = true }
     }
-    /** Ordered engine feed queue (keeps the IME main thread free). */
-    private val feedExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "GboardWeTypeFeed").apply { isDaemon = true }
-    }
-    /** Commits queued on [feedExecutor] but not yet applied on the main thread. */
-    private val pendingCommits = java.util.concurrent.atomic.AtomicInteger()
-
-    /** Commit handed from the main thread to the feed thread for select/association. */
-    @Volatile
-    private var pendingCommit: PendingCommit? = null
-
-    /** Input context captured right after a full commit, applied before association. */
-    @Volatile
-    private var pendingCommitContext: EngineInputContext? = null
-
-    private class PendingCommit(val word: String, val index: Int)
     private val engineLock = Object()
 
     @Volatile
@@ -154,6 +139,22 @@ object WeTypeKernel : BaseHook() {
 
     /** Own composition state: raw input buffer, layout mode and last engine batch. */
     private val shell = WeTypeShellState()
+
+    private val pipeline = WeTypeCompositionPipeline(
+        mainExecutor = Executor { command -> mainHandler.post(command) },
+        engineProvider = { engine },
+        shellGeneration = { shell.generation.get() },
+        onRemaining = { batch ->
+            shell.batch = batch
+            setShellComposing(shell.display())
+            pushShellSyllables(batch)
+            pushShellCandidates()
+        },
+        onAssociation = { batch -> showAssociation(batch) },
+        onCommitted = { commit ->
+            Log.i("WeType shell committed ${commit.word} (index=${commit.index})")
+        },
+    )
 
     @Volatile
     private var subtypeLanguage: String = ""
@@ -226,7 +227,7 @@ object WeTypeKernel : BaseHook() {
         refs = null
         imeService = null
         executor.shutdownNow()
-        feedExecutor.shutdownNow()
+        pipeline.close()
         runCatching { activeEngine?.stop() }
             .onFailure { Log.w("WeType engine stop failed", it) }
         Log.i("WeType kernel released: $reason")
@@ -857,7 +858,7 @@ object WeTypeKernel : BaseHook() {
                 }
                 if (isChineseInput() && (shell.buffer.isNotEmpty() || marker == SEQ_MARKER)) {
                     val withComposition = shell.buffer.isNotEmpty()
-                    postAfterFeeds {
+                    pipeline.postAfterFeeds {
                         commitShell(withComposition, word, index)
                     }
                     param.result = true
@@ -1002,7 +1003,7 @@ object WeTypeKernel : BaseHook() {
                 } else {
                     command.text
                 }
-                postAfterFeeds {
+                pipeline.postAfterFeeds {
                     commitShell(true)
                     editorHost.commitTextCatching(text)
                 }
@@ -1010,7 +1011,7 @@ object WeTypeKernel : BaseHook() {
             }
             is WeTypeKeyCommand.UppercaseLiteral -> {
                 val text = command.text
-                postAfterFeeds {
+                pipeline.postAfterFeeds {
                     val committed = shell.hasComposition()
                     if (committed) commitShell(true)
                     editorHost.commitTextCatching(text)
@@ -1020,16 +1021,16 @@ object WeTypeKernel : BaseHook() {
                     if (committed) {
                         // commitShell() captured the context before the uppercase
                         // character; refresh it so association/select sees the A.
-                        pendingCommitContext = inputContext
+                        pipeline.updatePendingCommitContext(inputContext)
                     } else if (inputContext != null) {
-                        feedExecutor.execute { engine?.setInputContext(inputContext) }
+                        pipeline.submitFeed { engine?.setInputContext(inputContext) }
                     }
                 }
                 true
             }
             is WeTypeKeyCommand.AppendKey -> {
                 shell.pending++
-                postShellMain {
+                pipeline.postShellMain {
                     try {
                         appendShellKey(command.softKey)
                     } finally {
@@ -1040,12 +1041,12 @@ object WeTypeKernel : BaseHook() {
             }
             WeTypeKeyCommand.CommitComposition -> {
                 lastSpaceTapAt = 0L
-                postAfterFeeds { commitShell(true) }
+                pipeline.postAfterFeeds { commitShell(true) }
                 true
             }
             WeTypeKeyCommand.Space -> handleDoubleSpacePeriod()
             WeTypeKeyCommand.BackspaceComposition -> {
-                postShellMain { backspaceShell() }
+                pipeline.postShellMain { backspaceShell() }
                 true
             }
             WeTypeKeyCommand.DeleteNoComposition -> {
@@ -1070,7 +1071,7 @@ object WeTypeKernel : BaseHook() {
                 }
             }
             WeTypeKeyCommand.CommitRaw -> {
-                postAfterFeeds { commitShellRaw() }
+                pipeline.postAfterFeeds { commitShellRaw() }
                 true
             }
             is WeTypeKeyCommand.ReadingCandidate -> handleReadingCandidate(command.candidate)
@@ -1088,7 +1089,7 @@ object WeTypeKernel : BaseHook() {
         associationVisible = false
         val gen = shell.generation.incrementAndGet()
         setShellComposing(shell.display())
-        feedExecutor.execute {
+        pipeline.submitFeed {
             val batch = runCatching { daemon.separator() }.getOrNull()
             mainHandler.post {
                 if (gen != shell.generation.get()) return@post
@@ -1106,11 +1107,7 @@ object WeTypeKernel : BaseHook() {
 
     /** Posts phrase separator work after pending commits. */
     private fun postShellSeparator() {
-        if (pendingCommits.get() > 0) {
-            feedExecutor.execute { mainHandler.post { appendShellSeparator() } }
-        } else {
-            mainHandler.post { appendShellSeparator() }
-        }
+        pipeline.postShellMain { appendShellSeparator() }
     }
 
     private fun appendShellKey(softKey: SoftKey) {
@@ -1159,7 +1156,7 @@ object WeTypeKernel : BaseHook() {
         // result updates shell state on the main thread): take the state
         // snapshot on the main thread after earlier feed tasks have posted
         // their updates, then run drop_last on the feed thread.
-        feedExecutor.execute {
+        pipeline.submitFeed {
             val latch = java.util.concurrent.CountDownLatch(1)
             var gen = 0
             var beforeFed = ""
@@ -1180,7 +1177,7 @@ object WeTypeKernel : BaseHook() {
                 latch.countDown()
             }
             runCatching { latch.await() }
-            if (empty) return@execute
+            if (empty) return@submitFeed
             val dropped = runCatching { daemon.dropLast(1) }.getOrNull()
             mainHandler.post {
                 if (gen != shell.generation.get()) return@post
@@ -1232,7 +1229,7 @@ object WeTypeKernel : BaseHook() {
         lastSpaceTapAt = now
         if (previous == 0L || now - previous > DOUBLE_SPACE_PERIOD_MILLIS) return false
         lastSpaceTapAt = 0L
-        postShellMain {
+        pipeline.postShellMain {
             if (!editorHost.commitDoubleSpacePeriod()) return@postShellMain
             if (associationVisible) clearAssociations()
         }
@@ -1250,7 +1247,7 @@ object WeTypeKernel : BaseHook() {
         val gen = shell.generation.incrementAndGet()
         shell.pending++
         setShellComposing(shell.display())
-        feedExecutor.execute {
+        pipeline.submitFeed {
             try {
                 if (first) {
                     applyEngineSwitches(daemon)
@@ -1270,79 +1267,6 @@ object WeTypeKernel : BaseHook() {
             } finally {
                 mainHandler.post { if (shell.pending > 0) shell.pending-- }
             }
-        }
-    }
-
-    /**
-     * Runs a commit/insert on the main thread after all queued feeds, and keeps
-     * the feed queue blocked until it finishes so later keystrokes cannot reach
-     * the engine before the select.
-     */
-    private fun postAfterFeeds(block: () -> Unit) {
-        pendingCommits.incrementAndGet()
-        feedExecutor.execute {
-            pendingCommit = null
-            val latch = java.util.concurrent.CountDownLatch(1)
-            mainHandler.post {
-                try {
-                    block()
-                } finally {
-                    latch.countDown()
-                }
-            }
-            runCatching { latch.await() }
-            val commit = pendingCommit
-            pendingCommit = null
-            val commitContext = pendingCommitContext
-            pendingCommitContext = null
-            val commitGen = shell.generation.get()
-            var association: EngineBatch? = null
-            var remaining: EngineBatch? = null
-            if (commit != null) {
-                val daemon = engine
-                if (daemon != null) {
-                    commitContext?.let { daemon.setInputContext(it) }
-                    if (commit.index < 0) {
-                        // Composition ended on already-selected segments.
-                        association = runCatching { daemon.association() }.getOrNull()
-                    } else when (val result = runCatching { daemon.selectDetailed(commit.index) }.getOrNull()) {
-                        is EngineSelectResult.Partial -> remaining = result.batch
-                        else -> association = runCatching { daemon.association() }.getOrNull()
-                    }
-                }
-            }
-            val nextAssociation = association
-            val nextRemaining = remaining
-            mainHandler.post {
-                try {
-                    if (nextRemaining != null) {
-                        // A short word was taken: keep the rest composing with its
-                        // refreshed candidates instead of clearing the input.
-                        shell.batch = nextRemaining
-                        setShellComposing(shell.display())
-                        pushShellSyllables(nextRemaining)
-                        pushShellCandidates()
-                    } else if (nextAssociation != null && !nextAssociation.isEmpty &&
-                        commitGen == shell.generation.get()
-                    ) {
-                        showAssociation(nextAssociation)
-                    }
-                    if (commit != null) {
-                        Log.i("WeType shell committed ${commit.word} (index=${commit.index})")
-                    }
-                } finally {
-                    pendingCommits.decrementAndGet()
-                }
-            }
-        }
-    }
-
-    /** Posts shell work on the main thread after any pending commit. */
-    private fun postShellMain(block: () -> Unit) {
-        if (pendingCommits.get() > 0) {
-            feedExecutor.execute { mainHandler.post(block) }
-        } else {
-            mainHandler.post(block)
         }
     }
 
@@ -1422,7 +1346,7 @@ object WeTypeKernel : BaseHook() {
         val inputContext = captureInputContext(0)
         val gen = shell.generation.incrementAndGet()
         setShellComposing(shell.display())
-        feedExecutor.execute {
+        pipeline.submitFeed {
             applyEngineSwitches(daemon)
             daemon.setKeyboardType(false)
             daemon.reset()
@@ -1456,8 +1380,8 @@ object WeTypeKernel : BaseHook() {
         Log.i("WeType shell syllable hint index=$index syllable=$syllable")
         val letters = if (shell.t9) shell.buffer.filter { it in '2'..'9' } else shell.buffer.filter { it in 'a'..'z' }.toString()
         val gen = shell.generation.incrementAndGet()
-        feedExecutor.execute {
-            val hinted = runCatching { daemon.hintSyllable(index) }.getOrNull() ?: return@execute
+        pipeline.submitFeed {
+            val hinted = runCatching { daemon.hintSyllable(index) }.getOrNull() ?: return@submitFeed
             mainHandler.post {
                 if (gen != shell.generation.get()) return@post
                 val hintedInput = hinted.input.filter { it in 'a'..'z' }
@@ -1513,11 +1437,11 @@ object WeTypeKernel : BaseHook() {
         val gen = shell.generation.get()
         val reading = lastReading
         Log.i("WeType remove candidate \"$word\" index=$index")
-        feedExecutor.execute {
+        pipeline.submitFeed {
             val ok = runCatching { daemon.blockCandidate(index, word) }.getOrDefault(false)
             if (!ok) {
                 Log.w("WeType remove candidate rejected \"$word\" index=$index")
-                return@execute
+                return@submitFeed
             }
             mainHandler.post {
                 val batch = if (shellMode) {
@@ -1555,7 +1479,7 @@ object WeTypeKernel : BaseHook() {
                 clearLocalState()
                 clearAssociations()
             }
-            feedExecutor.execute { engine?.reset() }
+            pipeline.submitFeed { engine?.reset() }
         }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             work()
@@ -1577,7 +1501,7 @@ object WeTypeKernel : BaseHook() {
             }
             val profile = editorInfo?.let { buildSessionProfile(it) }
             val context = captureInputContext(6)
-            feedExecutor.execute {
+            pipeline.submitFeed {
                 profile?.let { engine?.setSessionProfile(it) }
                 engine?.reset()
                 context?.let { engine?.setInputContext(it) }
@@ -1619,7 +1543,7 @@ object WeTypeKernel : BaseHook() {
         pushShellSyllables(null)
         clearAssociations()
         clearLocalState()
-        feedExecutor.execute { engine?.reset() }
+        pipeline.submitFeed { engine?.reset() }
     }
 
     /** Routes composing text through the same consumer Gboard's processors use. */
@@ -1774,10 +1698,10 @@ object WeTypeKernel : BaseHook() {
             minPageable = minPageable,
             prefetch = prefetch,
         ) ?: return
-        feedExecutor.execute {
+        pipeline.submitFeed {
             if (gen != shell.generation.get() || !shell.hasComposition()) {
                 mainHandler.post { paging.complete(gen) }
-                return@execute
+                return@submitFeed
             }
             val more = runCatching {
                 daemon.moreCandidates(0, prefetch = request.prefetch)
@@ -1861,7 +1785,7 @@ object WeTypeKernel : BaseHook() {
         indexOverride: Int? = null,
     ) {
         if (!editorHost.hasConnection()) return
-        pendingCommitContext = null
+        pipeline.clearPendingCommitContext()
         val plan = shell.planCommit(
             wordOverride = wordOverride,
             indexOverride = indexOverride,
@@ -1876,8 +1800,7 @@ object WeTypeKernel : BaseHook() {
                 pushShellSyllables(null)
                 clearAssociations()
                 clearLocalState()
-                pendingCommitContext = captureInputContext(0)
-                pendingCommit = PendingCommit("", -1)
+                pipeline.recordPendingCommit("", -1, captureInputContext(0))
             }
             WeTypeShellState.CommitKind.PARTIAL -> {
                 // Gboard's decoded-segment model: the chosen word stays inside the
@@ -1894,7 +1817,7 @@ object WeTypeKernel : BaseHook() {
                 }
                 setShellComposing(plan.display)
                 pushShellSyllables(null)
-                pendingCommit = PendingCommit(plan.word, plan.index)
+                pipeline.recordPendingCommit(plan.word, plan.index, null)
             }
             WeTypeShellState.CommitKind.FULL -> {
                 editorHost.commitWithComposition(plan.text, withComposition)
@@ -1902,8 +1825,7 @@ object WeTypeKernel : BaseHook() {
                 pushShellSyllables(null)
                 clearAssociations()
                 clearLocalState()
-                pendingCommitContext = captureInputContext(0)
-                pendingCommit = PendingCommit(plan.word, plan.index)
+                pipeline.recordPendingCommit(plan.word, plan.index, captureInputContext(0))
             }
         }
     }
@@ -1911,7 +1833,7 @@ object WeTypeKernel : BaseHook() {
     /** Drops the whole pending composition (delete key swiped left in Gboard). */
     private fun clearShellComposition() {
         shell.clearComposition()
-        pendingCommit = null
+        pipeline.clearPendingCommit()
         associationVisible = false
         setShellComposing("")
         editorHost.clearComposing()
@@ -1935,7 +1857,7 @@ object WeTypeKernel : BaseHook() {
         clearLocalState()
         val inputContext = captureInputContext(0)
         if (inputContext != null) {
-            feedExecutor.execute { engine?.setInputContext(inputContext) }
+            pipeline.submitFeed { engine?.setInputContext(inputContext) }
         }
         Log.i("WeType shell raw committed $text")
     }
@@ -1988,12 +1910,12 @@ object WeTypeKernel : BaseHook() {
             if (known && !shell.t9 && input != shellInput) return
             val gen = shell.generation.get()
             val daemon = engine ?: return
-            feedExecutor.execute {
-                if (gen != shell.generation.get() || shell.fed.toString() != shellInput) return@execute
+            pipeline.submitFeed {
+                if (gen != shell.generation.get() || shell.fed.toString() != shellInput) return@submitFeed
                 val batch = runCatching {
                     if (known) daemon.candidatesForInput(shellInput, shell.t9)
                     else daemon.latestQueuedEvent(shellInput)
-                }.getOrNull() ?: return@execute
+                }.getOrNull() ?: return@submitFeed
                 mainHandler.post {
                     if (gen != shell.generation.get() || shell.fed.toString() != shellInput) return@post
                     if (batch.words == shell.batch?.words && batch.syllables == shell.batch?.syllables) return@post
@@ -2091,9 +2013,9 @@ object WeTypeKernel : BaseHook() {
         if (input.isEmpty()) return
         val expected = shell.batch?.input?.takeIf { it.isNotBlank() } ?: input
         val gen = shell.generation.get()
-        feedExecutor.execute {
-            if (gen != shell.generation.get() || shell.fed.toString() != input) return@execute
-            val batch = runCatching { daemon.cloudInput(expected) }.getOrNull() ?: return@execute
+        pipeline.submitFeed {
+            if (gen != shell.generation.get() || shell.fed.toString() != input) return@submitFeed
+            val batch = runCatching { daemon.cloudInput(expected) }.getOrNull() ?: return@submitFeed
             mainHandler.post {
                 if (gen != shell.generation.get() || shell.fed.toString() != input) return@post
                 if (!shell.hasComposition()) return@post
@@ -2116,9 +2038,9 @@ object WeTypeKernel : BaseHook() {
         val daemon = engine ?: return
         val epoch = associationEpoch
         val gen = shell.generation.get()
-        feedExecutor.execute {
-            if (!associationVisible || epoch != associationEpoch || gen != shell.generation.get()) return@execute
-            val batch = runCatching { daemon.cloudAssociation() }.getOrNull() ?: return@execute
+        pipeline.submitFeed {
+            if (!associationVisible || epoch != associationEpoch || gen != shell.generation.get()) return@submitFeed
+            val batch = runCatching { daemon.cloudAssociation() }.getOrNull() ?: return@submitFeed
             mainHandler.post {
                 if (!associationVisible || epoch != associationEpoch || gen != shell.generation.get()) return@post
                 if (shell.buffer.isNotEmpty() || shell.fed.isNotEmpty()) return@post
