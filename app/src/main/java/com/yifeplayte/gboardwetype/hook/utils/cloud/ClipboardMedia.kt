@@ -109,7 +109,7 @@ object ClipboardMedia {
         return null
     }
 
-    private fun requireHttps(url: String) {
+    internal fun validateCosUrl(url: String) {
         val parsed = URL(url)
         require(parsed.protocol.equals("https", ignoreCase = true)) {
             "only https clipboard URLs are allowed"
@@ -118,6 +118,61 @@ object ClipboardMedia {
         require(host == "myqcloud.com" || host.endsWith(".myqcloud.com")) {
             "unexpected clipboard host: $host"
         }
+    }
+
+    internal fun resolveCosRedirect(
+        currentUrl: String,
+        location: String?,
+        redirects: Int,
+        kind: String,
+    ): String {
+        if (location.isNullOrBlank()) {
+            throw IOException("COS $kind redirect without Location")
+        }
+        if (redirects + 1 > MAX_REDIRECTS) {
+            throw IOException("COS $kind too many redirects")
+        }
+        val next = URL(URL(currentUrl), location).toString()
+        validateCosUrl(next)
+        return next
+    }
+
+    internal fun <T> retryNetwork(
+        attempts: Int = 2,
+        delayMs: Long = 500L,
+        isCancelled: () -> Boolean = { false },
+        onRetry: (Throwable, Int) -> Unit = { _, _ -> },
+        block: () -> T,
+    ): T {
+        val maxAttempts = attempts.coerceAtLeast(1)
+        var last: Throwable? = null
+        for (attempt in 0 until maxAttempts) {
+            if (isCancelled()) throw CancellationException("clipboard media task cancelled")
+            try {
+                return block()
+            } catch (t: Throwable) {
+                if (t is CancellationException || t is InterruptedException) {
+                    throw CancellationException("clipboard media task cancelled")
+                }
+                if (t is IllegalArgumentException ||
+                    t is WeChatPairing.ApiException ||
+                    t !is IOException
+                ) {
+                    throw t
+                }
+                last = t
+                if (attempt + 1 >= maxAttempts || isCancelled()) break
+                onRetry(t, attempt + 1)
+                try {
+                    if (delayMs > 0) Thread.sleep(delayMs)
+                } catch (ie: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw CancellationException("clipboard media task cancelled")
+                }
+                if (isCancelled()) throw CancellationException("clipboard media task cancelled")
+            }
+        }
+        throw last ?: IOException("clipboard media task failed")
     }
 
     private fun checkCancelled(cancelled: () -> Boolean) {
@@ -129,7 +184,7 @@ object ClipboardMedia {
         var redirects = 0
         while (true) {
             checkCancelled(cancelled)
-            requireHttps(currentUrl)
+            validateCosUrl(currentUrl)
             val conn = URL(currentUrl).openConnection() as HttpURLConnection
             try {
                 conn.connectTimeout = CONNECT_TIMEOUT_MS
@@ -152,10 +207,13 @@ object ClipboardMedia {
                 checkCancelled(cancelled)
                 val code = conn.responseCode
                 if (code == 307 || code == 308) {
-                    val location = conn.getHeaderField("Location")
-                        ?: throw IOException("COS upload redirect without Location")
-                    if (++redirects > MAX_REDIRECTS) throw IOException("COS upload too many redirects")
-                    currentUrl = URL(URL(currentUrl), location).toString()
+                    currentUrl = resolveCosRedirect(
+                        currentUrl,
+                        conn.getHeaderField("Location"),
+                        redirects,
+                        "upload",
+                    )
+                    redirects++
                     continue
                 }
                 if (code !in 200..299) throw IOException("COS upload HTTP $code")
@@ -175,7 +233,7 @@ object ClipboardMedia {
         var redirects = 0
         while (true) {
             checkCancelled(cancelled)
-            requireHttps(currentUrl)
+            validateCosUrl(currentUrl)
             val conn = URL(currentUrl).openConnection() as HttpURLConnection
             try {
                 conn.connectTimeout = CONNECT_TIMEOUT_MS
@@ -186,10 +244,13 @@ object ClipboardMedia {
                 checkCancelled(cancelled)
                 val code = conn.responseCode
                 if (code in 300..399) {
-                    val location = conn.getHeaderField("Location")
-                        ?: throw IOException("COS download redirect without Location")
-                    if (++redirects > MAX_REDIRECTS) throw IOException("COS download too many redirects")
-                    currentUrl = URL(URL(currentUrl), location).toString()
+                    currentUrl = resolveCosRedirect(
+                        currentUrl,
+                        conn.getHeaderField("Location"),
+                        redirects,
+                        "download",
+                    )
+                    redirects++
                     continue
                 }
                 if (code !in 200..299) throw IOException("COS download HTTP $code")

@@ -39,13 +39,13 @@ object ClipboardSync {
     private const val KEY_VERSION = "version"
     private const val KEY_LAST_FETCH_AT = "last_fetch_at"
     private const val KEY_LAST_IMAGE_URI = "last_image_uri"
-    private const val CLIPBOARD_SWITCH = 1L
+    private const val CLIPBOARD_SWITCH = ClipboardPolicy.CLIPBOARD_SWITCH
     private const val REFRESH_THROTTLE_MS = 60_000L
     private const val SUPPRESS_WINDOW_MS = 5_000L
     private const val SEND_DEDUP_WINDOW_MS = 2_000L
     private const val MAX_SEND_TEXT_BYTES = ClipboardMedia.MAX_TEXT_BYTES
     private const val MAX_RECEIVE_TEXT_BYTES = ClipboardMedia.MAX_TEXT_BYTES
-    private const val MAX_CONTROL_PAYLOAD_BYTES = 32 * 1024
+    private const val MAX_CONTROL_PAYLOAD_BYTES = ClipboardPolicy.MAX_CONTROL_PAYLOAD_BYTES
     private const val MEDIA_RETRY_ATTEMPTS = 2
     private const val MEDIA_RETRY_DELAY_MS = 500L
 
@@ -59,7 +59,7 @@ object ClipboardSync {
     @Volatile
     private var mediaExecutor: ExecutorService? = null
     private val lock = Any()
-    private var mediaGeneration = 0L
+    private val mediaGate = MediaTaskGate()
 
     @Volatile
     private var started = false
@@ -138,7 +138,7 @@ object ClipboardSync {
 
     private fun submitMedia(epoch: Long, task: () -> Unit) {
         val ex = synchronized(lock) {
-            if (mediaGeneration == epoch && started) mediaExecutor else null
+            if (started && mediaGate.isCurrent(epoch)) mediaExecutor else null
         } ?: return
         runCatching {
             ex.execute {
@@ -151,10 +151,10 @@ object ClipboardSync {
         }
     }
 
-    private fun currentMediaEpoch(): Long = synchronized(lock) { mediaGeneration }
+    private fun currentMediaEpoch(): Long = mediaGate.current()
 
     private fun isMediaCurrent(epoch: Long): Boolean = synchronized(lock) {
-        started && mediaGeneration == epoch
+        started && mediaGate.isCurrent(epoch)
     }
 
     private fun checkMediaCurrent(epoch: Long) {
@@ -163,39 +163,19 @@ object ClipboardSync {
         }
     }
 
-    private fun <T> withMediaRetry(epoch: Long, block: () -> T): T {
-        var last: Throwable? = null
-        for (attempt in 0 until MEDIA_RETRY_ATTEMPTS) {
-            checkMediaCurrent(epoch)
-            try {
-                return block()
-            } catch (t: Throwable) {
-                if (t is CancellationException || t is InterruptedException) {
-                    throw CancellationException("clipboard media task cancelled")
-                }
-                if (t is IllegalArgumentException ||
-                    t is WeChatPairing.ApiException ||
-                    t !is IOException
-                ) {
-                    throw t
-                }
-                last = t
-                if (attempt + 1 >= MEDIA_RETRY_ATTEMPTS || !isMediaCurrent(epoch)) break
+    private fun <T> withMediaRetry(epoch: Long, block: () -> T): T =
+        ClipboardMedia.retryNetwork(
+            attempts = MEDIA_RETRY_ATTEMPTS,
+            delayMs = MEDIA_RETRY_DELAY_MS,
+            isCancelled = { !isMediaCurrent(epoch) || Thread.currentThread().isInterrupted },
+            onRetry = { error, attempt ->
                 Log.w(
                     TAG,
-                    "clipboard sync media retry ${attempt + 1}/$MEDIA_RETRY_ATTEMPTS: ${t.message}",
+                    "clipboard sync media retry $attempt/$MEDIA_RETRY_ATTEMPTS: ${error.message}",
                 )
-                try {
-                    Thread.sleep(MEDIA_RETRY_DELAY_MS)
-                } catch (ie: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw CancellationException("clipboard media task cancelled")
-                }
-                checkMediaCurrent(epoch)
-            }
-        }
-        throw last ?: IOException("clipboard media task failed")
-    }
+            },
+            block = block,
+        )
 
     private fun logMediaFailure(what: String, error: Throwable, epoch: Long) {
         if (error is CancellationException || !isMediaCurrent(epoch)) {
@@ -213,7 +193,7 @@ object ClipboardSync {
         val oldExecutor: ExecutorService?
         val oldMediaExecutor: ExecutorService?
         synchronized(lock) {
-            mediaGeneration++
+            mediaGate.invalidate()
             oldListener = listener
             oldContext = appContext
             oldExecutor = executor
@@ -294,7 +274,7 @@ object ClipboardSync {
             val previousGroup = this.groupId
             val previousIdentity = identityJson
             if (previousGroup != groupId || previousIdentity != identity || previousUin != uin) {
-                mediaGeneration++
+                mediaGate.invalidate()
             }
             appContext = ctx
             if (onIssue != null) issueSink = onIssue
@@ -426,7 +406,9 @@ object ClipboardSync {
         if (uri != null && (mime?.startsWith("image/") == true ||
                 runCatching { ctx.contentResolver.getType(uri) }.getOrNull()?.startsWith("image/") == true)
         ) {
-            if (uri.toString() == suppressImageUri && now < suppressUntil) return
+            if (ClipboardPolicy.shouldSuppress(uri.toString(), now, suppressImageUri, suppressUntil)) {
+                return
+            }
             val currentGroup = groupId
             val currentSwitch = funcSwitch
             if (currentGroup == 0L || currentSwitch and CLIPBOARD_SWITCH == 0L) return
@@ -436,8 +418,15 @@ object ClipboardSync {
         }
         val text = runCatching { item.text?.toString() }.getOrNull() ?: return
         if (text.isBlank()) return
-        if (text == suppressText && now < suppressUntil) return
-        if (text == lastSentText && now - lastSentAt in 0..SEND_DEDUP_WINDOW_MS) return
+        if (ClipboardPolicy.shouldSuppress(text, now, suppressText, suppressUntil)) return
+        if (ClipboardPolicy.shouldDedupSend(
+                text,
+                now,
+                lastSentText,
+                lastSentAt,
+                SEND_DEDUP_WINDOW_MS,
+            )
+        ) return
         val currentGroup = groupId
         val currentSwitch = funcSwitch
         if (currentGroup == 0L || currentSwitch and CLIPBOARD_SWITCH == 0L) return
@@ -479,8 +468,17 @@ object ClipboardSync {
             if (!isMediaCurrent(epoch) || identityJson.isBlank() || groupId == 0L ||
                 funcSwitch and CLIPBOARD_SWITCH == 0L
             ) return
-            if (digest == suppressImageDigest && now < suppressUntil) return
-            if (digest == lastSentImageDigest && now - lastSentImageAt in 0..SEND_DEDUP_WINDOW_MS) return
+            if (ClipboardPolicy.shouldSuppress(digest, now, suppressImageDigest, suppressUntil)) {
+                return
+            }
+            if (ClipboardPolicy.shouldDedupSend(
+                    digest,
+                    now,
+                    lastSentImageDigest,
+                    lastSentImageAt,
+                    SEND_DEDUP_WINDOW_MS,
+                )
+            ) return
             lastSentImageDigest = digest
             lastSentImageAt = now
             identity = identityJson
@@ -548,7 +546,7 @@ object ClipboardSync {
             name = deviceName
             gid = groupId
             fs = funcSwitch
-            epoch = mediaGeneration
+            epoch = mediaGate.current()
         }
         if (identity.isBlank() || gid == 0L || fs and CLIPBOARD_SWITCH == 0L) return
         val bytes = text.toByteArray(Charsets.UTF_8)
@@ -717,46 +715,30 @@ object ClipboardSync {
     }
 
     private fun handleMessage(message: WeChatPairing.ClipboardMessage, source: String) {
-        var ignore = ""
-        synchronized(lock) {
-            if (groupId == 0L) {
-                ignore = "noGroup"
-            } else if (message.version <= 0L) {
-                ignore = "invalidVersion"
-            } else if (message.version <= knownVersion) {
-                ignore = "staleVersion"
-            } else {
-                // Advance the version before content filters, the same as the
-                // official push path (`h1.j4(...)` before `X(msg)`).
-                knownVersion = message.version
+        val decision = synchronized(lock) {
+            val result = ClipboardPolicy.evaluateIncoming(
+                groupId = groupId,
+                knownVersion = knownVersion,
+                selfUin = selfUin,
+                members = members,
+                funcSwitch = funcSwitch,
+                message = message,
+                maxTextBytes = MAX_RECEIVE_TEXT_BYTES,
+                maxControlPayloadBytes = MAX_CONTROL_PAYLOAD_BYTES,
+                clipboardSwitchBit = CLIPBOARD_SWITCH,
+            )
+            // Advance the version before content filters, the same as the
+            // official push path (`h1.j4(...)` before `X(msg)`).
+            if (result.advanceVersion) {
+                knownVersion = result.nextVersion
                 prefs?.edit()
                     ?.putLong(KEY_GROUP_ID, groupId)
                     ?.putLong(KEY_VERSION, knownVersion)
                     ?.apply()
-                when {
-                    message.fromUin == selfUin -> ignore = "self"
-                    members.isNotEmpty() && message.fromUin !in members ->
-                        ignore = "senderNotMember"
-                    funcSwitch and CLIPBOARD_SWITCH == 0L -> ignore = "switchOff"
-                    message.type == WeChatPairing.CLIPBOARD_TYPE_IMAGE_ORI ->
-                        ignore = "legacyImageUnsupported"
-                    message.type !in setOf(
-                        WeChatPairing.CLIPBOARD_TYPE_TEXT_ORI,
-                        WeChatPairing.CLIPBOARD_TYPE_TEXT_COS,
-                        WeChatPairing.CLIPBOARD_TYPE_IMAGE_COS,
-                    ) -> ignore = "type=${message.type}"
-                    message.binaryData.isEmpty() -> ignore = "empty"
-                    message.type == WeChatPairing.CLIPBOARD_TYPE_TEXT_ORI &&
-                        message.binaryData.size > MAX_RECEIVE_TEXT_BYTES -> {
-                        ignore = "invalidText bytes=${message.binaryData.size}"
-                    }
-                    message.type != WeChatPairing.CLIPBOARD_TYPE_TEXT_ORI &&
-                        message.binaryData.size > MAX_CONTROL_PAYLOAD_BYTES -> {
-                        ignore = "payloadTooLarge bytes=${message.binaryData.size}"
-                    }
-                }
             }
+            result
         }
+        val ignore = decision.ignoreReason
         if (ignore.isNotEmpty()) {
             if (ignore != "staleVersion") {
                 Log.i(

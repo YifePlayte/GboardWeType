@@ -58,6 +58,88 @@ class ClipboardMediaTest {
     }
 
     @Test
+    fun validatesCosHostsAndRedirects() {
+        ClipboardMedia.validateCosUrl("https://myqcloud.com/file")
+        ClipboardMedia.validateCosUrl("https://bucket.cos.ap.example.myqcloud.com/file")
+        assertThrows(IllegalArgumentException::class.java) {
+            ClipboardMedia.validateCosUrl("http://bucket.myqcloud.com/file")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ClipboardMedia.validateCosUrl("https://myqcloud.com.evil.example/file")
+        }
+        assertEquals(
+            "https://bucket.myqcloud.com/next",
+            ClipboardMedia.resolveCosRedirect(
+                "https://bucket.myqcloud.com/start",
+                "/next",
+                0,
+                "download",
+            ),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            ClipboardMedia.resolveCosRedirect(
+                "https://bucket.myqcloud.com/start",
+                "https://evil.example/next",
+                0,
+                "upload",
+            )
+        }
+        assertThrows(java.io.IOException::class.java) {
+            ClipboardMedia.resolveCosRedirect(
+                "https://bucket.myqcloud.com/start",
+                null,
+                0,
+                "upload",
+            )
+        }
+        assertThrows(java.io.IOException::class.java) {
+            ClipboardMedia.resolveCosRedirect(
+                "https://bucket.myqcloud.com/start",
+                "/next",
+                3,
+                "download",
+            )
+        }
+    }
+
+    @Test
+    fun retriesTransientNetworkErrorsOnly() {
+        var attempts = 0
+        val result = ClipboardMedia.retryNetwork(
+            attempts = 3,
+            delayMs = 0,
+        ) {
+            attempts++
+            if (attempts < 3) throw java.io.IOException("transient")
+            "ok"
+        }
+        assertEquals("ok", result)
+        assertEquals(3, attempts)
+
+        var apiAttempts = 0
+        assertThrows(WeChatPairing.ApiException::class.java) {
+            ClipboardMedia.retryNetwork(attempts = 3, delayMs = 0) {
+                apiAttempts++
+                throw WeChatPairing.ApiException(10013, "not in group")
+            }
+        }
+        assertEquals(1, apiAttempts)
+
+        var cancelledAttempts = 0
+        assertThrows(CancellationException::class.java) {
+            ClipboardMedia.retryNetwork(
+                attempts = 3,
+                delayMs = 0,
+                isCancelled = { true },
+            ) {
+                cancelledAttempts++
+                "never"
+            }
+        }
+        assertEquals(0, cancelledAttempts)
+    }
+
+    @Test
     fun cancelledTransferStopsBeforeNetwork() {
         assertThrows(CancellationException::class.java) {
             ClipboardMedia.get("https://example.com/file", 1024) { true }

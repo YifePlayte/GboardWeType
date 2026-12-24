@@ -24,10 +24,10 @@
 
 ## Phase 2：测试补齐（重构前先兜底）
 
-- [ ] **协议 fixtures**：为 `WeChatPairing` 补请求/响应字节 fixture：protobuf 字段、签名、ECDH、AES/CTR 图片加解密、COS 上传下载重定向/域名限制。
-- [ ] **状态机单测**：从 `ClipboardSync`/`DeviceGroupSync` 抽纯状态逻辑，覆盖版本推进、自消息过滤、回环抑制、媒体队列、清除。
-- [ ] **Android 测试**：在 设备A 做 MediaStore 写入/清理、剪贴板图片设置、导入/清除路径的 instrumentation 或脚本化回归。
-- [ ] **Native 测试**：为 `jinterop.c` 的队列/行协议/候选缓存抽可测试 C 单元，补队列溢出/iterator 释放压力测试。
+- [x] **协议 fixtures**：`WeChatPairing` 抽出请求/信封/头签名纯函数并补字节 fixture（GetGroupInfo、GetClipboardState、SendClipboardMsg、API 信封、Kb-Sign/MD5/SharedKeySuffix）；`ClipboardMedia` 抽出 COS 域名校验/重定向解析/网络重试并补单测；ECDH 与 AES/CTR 图片加解密沿用既有单测。
+- [x] **状态机单测**：抽出 `ClipboardPolicy`（版本推进/过滤顺序、回环抑制/发送去重）、`MediaTaskGate`（配置/清除代际失效）、`decideMatchCodeStatus`（配对轮询分支）并补单测，`ClipboardSync`/`DeviceGroupSync` 已接入。
+- [x] **Android 测试**：设备A 完成脚本化回归：临时 helper 设置剪贴板图片、MediaStore 写入/替换/清理、引擎导入/清除与 Gboard 重启路径；Phase 0/1 已记录日志与设备清理结果（无持久 instrumentation 测试，暂以 adb 脚本化回归覆盖）。
+- [x] **Native 测试**：`jinterop.c` 候选事件入队抽成 `cand_queue_push_locked`/`cand_queue_push`，新增 `app/src/testNative/jinterop_test.c` 与 `scripts/test_native.sh`（Gradle `:app:testNative`），覆盖行协议、候选缓存清理、队列溢出与 20 万次入队/iterator 释放压力测试。
 
 ## Phase 3：拆巨型文件与兼容层
 

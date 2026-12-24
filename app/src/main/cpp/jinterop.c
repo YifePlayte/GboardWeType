@@ -659,6 +659,27 @@ static void release_event(long it) {
 
 static CandEvent g_cand_q[CAND_QUEUE];
 static int g_cand_qn = 0;
+
+/* 候选事件入队（调用方持有 g_cand_mu）；队列满时丢弃最旧事件并返回其 iterator。 */
+static long cand_queue_push_locked(const CandEvent *ev) {
+    long dropped = 0;
+    if (g_cand_qn == CAND_QUEUE) {
+        dropped = g_cand_q[0].it;
+        memmove(g_cand_q, g_cand_q + 1, sizeof g_cand_q[0] * (CAND_QUEUE - 1));
+        g_cand_qn--;
+    }
+    g_cand_q[g_cand_qn++] = *ev;
+    return dropped;
+}
+
+/* 线程安全入队；丢弃的 iterator 在锁外归还引擎。 */
+static long cand_queue_push(const CandEvent *ev) {
+    pthread_mutex_lock(&g_cand_mu);
+    long dropped = cand_queue_push_locked(ev);
+    pthread_mutex_unlock(&g_cand_mu);
+    if (dropped) release_event(dropped);
+    return dropped;
+}
 /* 云端联想结果队列（onCloudEngineResult 的 iterator）。
  * 候选事件队列只收本地 CandidateList；云端 MostLikely 结果单独按 session 保存，
  * 由 A（联想）或 CA（晚到云联想）命令读取并归还 iterator。 */
@@ -724,19 +745,17 @@ static long probe_listener(long a0, long a1, long a2, long a3) {
         int known = g_pend_known;
         int input_len = known ? (int)strlen(g_pend_input) : -1;
         if (it) {
-            if (g_cand_qn == CAND_QUEUE) {   /* daemon 长时间未取：丢最旧并归还 iterator */
-                dropped = g_cand_q[0].it;
-                memmove(g_cand_q, g_cand_q + 1, sizeof g_cand_q[0] * (CAND_QUEUE - 1));
-                g_cand_qn--;
-            }
-            CandEvent *ev = &g_cand_q[g_cand_qn++];
-            ev->it = it;
-            ev->sid = g_callback_sid;
-            ev->version = event_version(g_local_obj);
-            ev->type = obj_int_field(g_local_obj, "type", 0);
-            ev->known = known;
-            snprintf(ev->input, sizeof ev->input, "%s", g_pend_input);
-            snprintf(ev->internal, sizeof ev->internal, "%s", g_pend_internal);
+            CandEvent ev;
+            memset(&ev, 0, sizeof ev);
+            ev.it = it;
+            ev.sid = g_callback_sid;
+            ev.version = event_version(g_local_obj);
+            ev.type = obj_int_field(g_local_obj, "type", 0);
+            ev.known = known;
+            snprintf(ev.input, sizeof ev.input, "%s", g_pend_input);
+            snprintf(ev.internal, sizeof ev.internal, "%s", g_pend_internal);
+            /* daemon 长时间未取：丢最旧并归还 iterator */
+            dropped = cand_queue_push_locked(&ev);
             notify = 1;
             notify_known = known;
             snprintf(notify_input, sizeof notify_input, "%s", g_pend_input);

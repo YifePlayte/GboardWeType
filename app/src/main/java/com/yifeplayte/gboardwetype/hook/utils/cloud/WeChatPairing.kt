@@ -180,13 +180,7 @@ object WeChatPairing {
         val offset = syncTimestamp()
         val stamp = System.currentTimeMillis() + offset
 
-        // GetGroupInfoReq: uin=1, platform=2, filter=3, clipboardVer=4, hotWordVer=5
-        val request = concat(
-            number(1, uin),
-            number(2, 1),
-            number(3, 1L or 4L or 8L),         // bound list | hot words | user dict
-            number(5, 0),
-        )
+        val request = encodeGetGroupInfoRequest(uin)
         val response = api(
             uin = uin,
             key = sharedKey,
@@ -245,12 +239,7 @@ object WeChatPairing {
         currentVersion: Long,
     ): ClipboardState {
         val identity = identity(identityJson, deviceName)
-        val request = concat(
-            number(1, identity.uin),
-            number(2, 1),
-            number(3, 3), // FilterBoundList | FilterClipboard
-            number(4, currentVersion),
-        )
+        val request = encodeClipboardStateRequest(identity.uin, currentVersion)
         val response = api(
             uin = identity.uin,
             key = identity.sharedKey,
@@ -303,16 +292,12 @@ object WeChatPairing {
     ): Long {
         require(groupId != 0L) { text(R.string.wechat_error_empty_group, "Device group is empty") }
         val identity = identity(identityJson, deviceName)
-        val message = concat(
-            number(2, type.toLong()),
-            blob(6, binaryData),
-            blob(9, traceId.toByteArray(Charsets.UTF_8)),
-        )
-        val request = concat(
-            number(1, identity.uin),
-            number(2, 1),
-            blob(3, message),
-            number(4, groupId),
+        val request = encodeSendClipboardMessageRequest(
+            uin = identity.uin,
+            groupId = groupId,
+            type = type,
+            binaryData = binaryData,
+            traceId = traceId,
         )
         val response = api(
             uin = identity.uin,
@@ -1059,24 +1044,7 @@ object WeChatPairing {
         task: Int,
         serviceCommand: Int = 4814,
     ): ByteArray {
-        val header = concat(
-            *listOf(
-                "vid" to uin.toString(),
-                "app_ver" to WeTypeProtocol.APP_VER,
-                "platform" to "1",
-                "device" to deviceInfo,
-                "channelid" to "",
-                "client_timestamp" to stamp.toString(),
-            ).map { (name, value) ->
-                blob(1, concat(blob(1, name.toByteArray()), blob(2, value.toByteArray())))
-            }.toTypedArray()
-        )
-        val envelope = concat(
-            number(2, uin),
-            number(3, subCommand.toLong()),
-            blob(4, header),
-            blob(5, body),
-        )
+        val envelope = encodeApiEnvelope(uin, subCommand, body, deviceInfo, stamp)
         val encrypted = aes(envelope, key, encrypt = true)
         val raw = postRaw(
             "/api_v2",
@@ -1123,7 +1091,12 @@ object WeChatPairing {
         return plain
     }
 
-    private fun baseHeaders(body: ByteArray, stamp: Long, task: Int): LinkedHashMap<String, String> =
+    private fun baseHeaders(
+        body: ByteArray,
+        stamp: Long,
+        task: Int,
+        traceId: String = randomHex(8),
+    ): LinkedHashMap<String, String> =
         linkedMapOf(
             "Kb-OsType" to "1",
             "Kb-Version" to WeTypeProtocol.APP_VER,
@@ -1131,7 +1104,7 @@ object WeChatPairing {
             "Kb-PackageType" to WeTypeProtocol.PACKAGE_TYPE.toString(),
             "Kb-TimeStamp" to stamp.toString(),
             "Kb-BodyMd5" to md5Hex(body).uppercase(),
-            "Kb-TraceId" to randomHex(8),
+            "Kb-TraceId" to traceId,
             "Kb-TaskId" to task.toString(),
             "Kb-Scene" to WeTypeProtocol.SCENE_API.toString(),
             "Kb-CompressionType" to "1",
@@ -1169,7 +1142,7 @@ object WeChatPairing {
         return headers
     }
 
-    private fun apiHeaders(
+    internal fun apiHeaders(
         body: ByteArray,
         uin: Long,
         subCommand: Int,
@@ -1177,8 +1150,9 @@ object WeChatPairing {
         stamp: Long,
         task: Int,
         serviceCommand: Int = 4814,
+        traceId: String = randomHex(8),
     ): LinkedHashMap<String, String> {
-        val headers = baseHeaders(body, stamp, task)
+        val headers = baseHeaders(body, stamp, task, traceId)
         headers["Kb-Uin"] = uin.toString()
         headers["Kb-CmdId"] = serviceCommand.toString()
         headers["Kb-SubCmdId"] = subCommand.toString()
@@ -1236,6 +1210,71 @@ object WeChatPairing {
             SecretKeySpec(key, "AES"),
         )
         return cipher.doFinal(data)
+    }
+
+    internal fun encodeGetGroupInfoRequest(
+        uin: Long,
+        filter: Long = 1L or 4L or 8L,
+        hotWordVersion: Long = 0L,
+    ): ByteArray = concat(
+        number(1, uin),
+        number(2, 1),
+        number(3, filter),
+        number(5, hotWordVersion),
+    )
+
+    internal fun encodeClipboardStateRequest(uin: Long, currentVersion: Long): ByteArray = concat(
+        number(1, uin),
+        number(2, 1),
+        number(3, 3), // FilterBoundList | FilterClipboard
+        number(4, currentVersion),
+    )
+
+    internal fun encodeSendClipboardMessageRequest(
+        uin: Long,
+        groupId: Long,
+        type: Int,
+        binaryData: ByteArray,
+        traceId: String,
+    ): ByteArray {
+        val message = concat(
+            number(2, type.toLong()),
+            blob(6, binaryData),
+            blob(9, traceId.toByteArray(Charsets.UTF_8)),
+        )
+        return concat(
+            number(1, uin),
+            number(2, 1),
+            blob(3, message),
+            number(4, groupId),
+        )
+    }
+
+    internal fun encodeApiEnvelope(
+        uin: Long,
+        subCommand: Int,
+        body: ByteArray,
+        deviceInfo: String,
+        stamp: Long,
+    ): ByteArray {
+        val header = concat(
+            *listOf(
+                "vid" to uin.toString(),
+                "app_ver" to WeTypeProtocol.APP_VER,
+                "platform" to "1",
+                "device" to deviceInfo,
+                "channelid" to "",
+                "client_timestamp" to stamp.toString(),
+            ).map { (name, value) ->
+                blob(1, concat(blob(1, name.toByteArray()), blob(2, value.toByteArray())))
+            }.toTypedArray()
+        )
+        return concat(
+            number(2, uin),
+            number(3, subCommand.toLong()),
+            blob(4, header),
+            blob(5, body),
+        )
     }
 
     private fun concat(vararg chunks: ByteArray): ByteArray {

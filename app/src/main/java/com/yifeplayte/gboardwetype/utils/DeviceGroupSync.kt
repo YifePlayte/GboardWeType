@@ -177,42 +177,41 @@ object DeviceGroupSync {
                             Log.w("GboardWeType", "match code poll failed: $message", error)
                         }
                     }.onSuccess { lastPollError = "" }
-                    val status = result.getOrNull()
-                    when {
-                        status == null -> Unit
+                    when (val decision = decideMatchCodeStatus(result.getOrNull(), handledBindId)) {
+                        MatchCodeDecision.None -> Unit
                         // 2 = the code is gone on the server side.
-                        status.status == 2 -> {
+                        MatchCodeDecision.Expired -> {
                             clear()
                             return@launch
                         }
-                        // 1 = somebody is joining with this code.
-                        status.status == 1 && status.bindId.isNotBlank() -> {
-                            if (status.showReconfirm) {
-                                if (reconfirm?.bindId != status.bindId) {
-                                    reconfirm = status
-                                }
-                            } else if (handledBindId != status.bindId) {
-                                handledBindId = status.bindId
-                                val result = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        WeChatPairing.realBind(
-                                            identityJson,
-                                            deviceName,
-                                            status.bindId,
-                                        )
-                                    }
-                                }
-                                result.onFailure {
-                                    Log.w("GboardWeType", "match code auto-confirm failed", it)
-                                }
-                                if (result.isSuccess) {
-                                    clear()
-                                    groupVersion++
-                                    return@launch
-                                }
-                                // Let the next tick retry with the same bindId.
-                                handledBindId = ""
+                        is MatchCodeDecision.Reconfirm -> {
+                            val status = decision.status
+                            if (reconfirm?.bindId != status.bindId) {
+                                reconfirm = status
                             }
+                        }
+                        is MatchCodeDecision.AutoBind -> {
+                            val status = decision.status
+                            handledBindId = status.bindId
+                            val bindResult = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    WeChatPairing.realBind(
+                                        identityJson,
+                                        deviceName,
+                                        status.bindId,
+                                    )
+                                }
+                            }
+                            bindResult.onFailure {
+                                Log.w("GboardWeType", "match code auto-confirm failed", it)
+                            }
+                            if (bindResult.isSuccess) {
+                                clear()
+                                groupVersion++
+                                return@launch
+                            }
+                            // Let the next tick retry with the same bindId.
+                            handledBindId = ""
                         }
                     }
                 }

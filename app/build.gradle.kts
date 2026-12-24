@@ -101,6 +101,12 @@ androidComponents {
     }
 }
 
+tasks.register<Exec>("testNative") {
+    group = "verification"
+    description = "Run host-side C tests for jinterop helpers"
+    commandLine("bash", rootProject.file("scripts/test_native.sh").absolutePath)
+}
+
 dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")
