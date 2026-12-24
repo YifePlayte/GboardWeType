@@ -85,7 +85,7 @@
 
 ### 5E 需要确认的发布/分支事项
 
-- [ ] **分支策略**：`master` 落后 `clean` 18 个提交（`27a4ce8` vs `803b799`），确认是把 `master` 快进到 `clean`、删除 `master`，还是保持现状。
+- [ ] **分支策略**：`master` 落后 `clean`（`27a4ce8` vs `clean` HEAD），确认是把 `master` 快进到 `clean`、删除 `master`，还是保持现状。
 - [ ] **CI 启用**：`.github/workflows/ci.yml.disabled` 改名启用并配置四个签名 secrets（`SIGNING_KEYSTORE_BASE64`/`SIGNING_STORE_PASSWORD`/`SIGNING_KEY_ALIAS`/`SIGNING_KEY_PASSWORD`）。
 - [ ] **正式签名 release 验证**：提供 keystore 环境变量后构建并 `apksigner verify --print-certs`；验证完成后删除外部 bundle `仓库外备份 bundle`。
 
