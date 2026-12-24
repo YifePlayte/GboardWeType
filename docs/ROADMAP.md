@@ -43,16 +43,64 @@
 - [x] **部署脚本**：`scripts/deploy_test_device.sh` 标记 TEST-ONLY，默认目标 `DEVICE_SERIAL=<TEST_DEVICE_SERIAL>`（可覆盖，可选 `ADB_SERVER_PORT`），需 `CONFIRM_TEST_DEVICE=1` 才执行框架重启/配置修改。
 - [x] **文档整理**：`PLAN.md`/`ENGINE_CONTRACT.md` 归档到 `docs/history/`；新增 `docs/ENGINE_UPGRADE.md`；README/ARCHITECTURE 同步当前 RootShell/PrivilegedFs、运行诊断、测试/构建与兼容层。
 
+## Phase 5：剩余收尾（2026-12-24 审计）
+
+### 5A 静默失败与诊断补齐（优先）
+
+- [ ] **COS 传输失败诊断**：`WeTypeCos` 上传/下载失败写入 `RuntimeDiagnostics`（source `cos`），成功后清除；避免高频重复写盘。
+  - 验收：COS 失败不再只有 logcat，同步状态页可看到最近一次失败原因。
+- [ ] **guest 载荷刷新失败提示**：`EngineImport.ensureGuestPayload()` 返回明确结果/原因（无 root、APK 哈希不匹配、本地 meta 缺失等），首页或引擎页提示，不再静默 `false`。
+  - 验收：手动破坏 guest payload/本地 APK 后打开模块能看到具体原因。
+- [ ] **身份/设备组轮询失败可见**：`IdentitySync`、`DeviceGroupSync` 关键失败记录到诊断或页面错误状态，区分一次性网络失败与持续失败。
+  - 验收：断网/服务端错误时设置页有可理解提示，恢复后清除。
+- [ ] **关键 `runCatching` 复核**：逐项标记可忽略（UI 探测/解析兜底）与关键路径（导入、引擎、同步、推送、身份），关键路径统一走诊断入口。
+  - 验收：不再有“关键失败只写 logcat”的路径。
+
+### 5B 自动化测试与设备回归
+
+- [ ] **设备回归脚本**：新增参数化脚本（`DEVICE_SERIAL`，默认仅测试设备），覆盖安装、导入/清除路径、MediaStore 写入/清理、剪贴板图片设置与日志断言；不触碰共享设备组。
+  - 验收：一条命令可在 设备A 重复执行并输出 PASS/FAIL 与清理结果。
+- [ ] **Native 协议单测**：为 `daemon_protocol.h` 的 `cmd_read`/`cmd_next_is_batch`/行协议解析、`fake_jni_table.h` 的关键字段/方法路径补宿主机 C 测试。
+  - 验收：`:app:testNative` 覆盖命令协议基础分支与异常输入。
+- [ ] **模块 UI 配对端到端**：用临时双身份在 设备A 验证模块设置页首次无身份配对流程，结束后恢复/清理临时身份与设备组。
+  - 验收：不依赖宿主机 Python 脚本即可完成首次关联。
+
+### 5C 残余文件拆分
+
+- [ ] **拆 `WeTypeKernel` 组合流程**：把 append/backspace/commit/fetch/候选分页等编排从 Gboard hook 绑定中抽成 `WeTypeCompositionController`（通过回调访问 Gboard 适配层），目标主文件 < 1500 行。
+  - 验收：Gboard hook 注册、组合状态更新、候选发布边界清晰，真机输入回归通过。
+- [ ] **拆 `jinterop.c` 为真实编译单元**：把 `fake_jni_table.h`/`daemon_protocol.h` 的静态包含块整理为独立 `.c` + 内部头文件（共享状态用明确结构/接口），目标 `jinterop.c` < 1500 行。
+  - 验收：CMake 多文件编译通过，native 测试与真机引擎启动正常。
+- [ ] **继续收敛 `ClipboardSync`/`WeChatPairing`**：分别把同步编排、4814 各业务 API 按组/剪贴板/词库拆分，目标单文件 < 600 行。
+  - 验收：协议 fixture 与状态机单测全部保持通过。
+
+### 5D 质量门禁与仓库收尾
+
+- [ ] **detekt/ktlint 门禁**：接入 Gradle 插件、生成基线/配置并加入 `:app:check` 与 CI 模板；刷新依赖锁/校验元数据。
+  - 验收：`:app:check` 同时运行单测、native 测试、lint、detekt/ktlint。
+- [ ] **插件版本目录化**：把根项目 AGP/Kotlin 插件版本迁入 `libs.versions.toml`，并补充依赖升级/刷新锁文件流程文档。
+  - 验收：依赖与插件版本只有一个来源，升级步骤可复现。
+- [ ] **历史研究文档整理**：评估 `docs/research/` 哪些仍有效、哪些归档到 `docs/history/`，更新 README 文档树。
+  - 验收：当前文档与历史资料边界清楚。
+
+### 5E 需要确认的发布/分支事项
+
+- [ ] **分支策略**：`master` 落后 `clean` 10 个提交（`27a4ce8` vs `dd8a392`），确认是把 `master` 快进到 `clean`、删除 `master`，还是保持现状。
+- [ ] **CI 启用**：`.github/workflows/ci.yml.disabled` 改名启用并配置四个签名 secrets（`SIGNING_KEYSTORE_BASE64`/`SIGNING_STORE_PASSWORD`/`SIGNING_KEY_ALIAS`/`SIGNING_KEY_PASSWORD`）。
+- [ ] **正式签名 release 验证**：提供 keystore 环境变量后构建并 `apksigner verify --print-certs`；验证完成后删除外部 bundle `仓库外备份 bundle`。
+
 ## 建议执行顺序
 
-1. Phase 0（发送端验证 + 许可证确认）
-2. Phase 1（生命周期、错误、LevelDB、root 抽象、协议细节）
-3. Phase 2（协议/状态机/native 测试）
-4. Phase 3（拆文件与 Gboard 兼容层）
-5. Phase 4（构建/发布/文档）
+1. Phase 0–4（已完成）
+2. Phase 5A（静默失败与诊断补齐）
+3. Phase 5B（自动化测试与设备回归）
+4. Phase 5C（残余文件拆分）
+5. Phase 5D（质量门禁与仓库收尾）
+6. Phase 5E（需确认：分支、CI、正式签名/bundle）
 
 ## 需要确认的点
 
 - 许可证已采用 GPL-3.0。
 - 剪贴板发送端已用现有设备组完成真机验证（测试图片可能短时同步到 设备B）。
-- 外部 Git bundle 是否在首个正式签名 release 后删除。
+- 设备B 已恢复并更新到 `20261224.25`（仅安装更新/只读，默认 Gboard 未变）。
+- Phase 5E 的分支策略、CI 启用、正式签名 keystore 与外部 bundle 删除时机。
