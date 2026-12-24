@@ -21,7 +21,7 @@ Gboard 内部类名、字段名和混淆名随版本变化。内核在加载前�
    - `ProcessorBasedIme` 与 `AbstractIme` 的键事件分发签名；
    - 键码表 `READING_TEXT_SELECT` / `PLAIN_TEXT` / `ALPHABET` / `CLEAR_ALL` 等；
    - 标点表 `SparseIntArray` / `SparseArray` 与引号对。
-3. 在 设备A 测试设备安装模块并导入官方微信输入法 APK，重启 Gboard 后检查：
+3. 在设备A安装模块并导入官方微信输入法 APK，重启 Gboard 后检查：
    - 首页状态卡不显示降级，`runtime-status.json` 中 `hookFailures` 为空；
    - 26 键/9 键输入、候选、选词、删除、回车、滑行、联想、云候选正常；
    - `logcat -s GboardWeType:*` 出现 `WeType kernel ready` 与 `WeType engine ready`。

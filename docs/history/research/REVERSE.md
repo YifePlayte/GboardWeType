@@ -52,7 +52,7 @@
 
 - `/data/data/com.iflytek.inputmethod.miui/` 与 `/data/user_de/0/...` 只有
   `cache` / `code_cache`，没有 `shared_prefs`、`files`、`mmkv`，说明该输入法
-  在 设备B 上尚未初始化/启动过，取不到运行时 `url_blc`。
+  在 设备B上尚未初始化/启动过，取不到运行时 `url_blc`。
 - APK 内 `assets/adapter/default.ini` 与 dex 均未发现 `pinyincloud` 的默认 URL；
   URL 只来自 BLC 配置 `300005`。
 - 因此不启动输入法（遵守 设备B 不模拟 UI）就无法拿到实际 URL。
@@ -101,7 +101,7 @@
 
 在 设备B（Android 17 / arm64）上实测：直接 `dlopen` 微信 4.0.2 的
 `libwxhld_jni.so` 会在依赖构造阶段崩溃（写只读页）；先以 `RTLD_GLOBAL`
-预加载 `libwxhld.so` 后可以加载。用 3.5.4 引擎 + 假 JNI harness 在 设备B 上
+预加载 `libwxhld.so` 后可以加载。用 3.5.4 引擎 + 假 JNI harness 在 设备B上
 已能走到 `wxime_initialize`（引擎自报 0.45.0）和 `create_session`，但
 `config_dict` 加载 `hp_base.bin` 时仍会崩溃，离稳定产出候选还有距离。
 

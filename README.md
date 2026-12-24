@@ -38,7 +38,7 @@ docs/
 .github/workflows/ci.yml.disabled  JVM/原生单测 + lint + release 构建模板（当前禁用）
 scripts/deploy_test_device.sh  仅测试设备的 LSPosed 部署脚本（需显式确认）
 scripts/test_native.sh  宿主机 C 测试（行协议/候选缓存/队列/命令协议）
-scripts/regression_test_device.sh  设备A 测试设备核心回归（导入/启动/清除，需显式确认）
+scripts/regression_test_device.sh  测试设备核心回归（导入/启动/清除，需显式确认）
 ```
 
 ## 构建

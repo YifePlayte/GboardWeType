@@ -2,7 +2,7 @@
 # TEST-ONLY device regression guardrail for GboardWeType.
 # Exercises: install -> module UI smoke -> official APK import -> Gboard engine start
 # -> clear import cleanup -> restore original IME. Targets a disposable device only.
-# Usage: CONFIRM_TEST_DEVICE=1 ./scripts/regression_test_device.sh [--no-build]
+# Usage: CONFIRM_TEST_DEVICE=1 DEVICE_SERIAL=<serial> ./scripts/regression_test_device.sh [--no-build]
 set -euo pipefail
 
 if [[ "${CONFIRM_TEST_DEVICE:-0}" != "1" ]]; then
@@ -13,7 +13,7 @@ fi
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
-DEVICE_SERIAL=${DEVICE_SERIAL:-<TEST_DEVICE_SERIAL>}
+DEVICE_SERIAL=${DEVICE_SERIAL:?Set DEVICE_SERIAL to the disposable test device serial}
 ADB_BIN=${ADB:-adb}
 ADB_ARGS=()
 if [[ -n "${ADB_SERVER_PORT:-}" ]]; then ADB_ARGS+=(-P "$ADB_SERVER_PORT"); fi

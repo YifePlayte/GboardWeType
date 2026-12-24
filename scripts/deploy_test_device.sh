@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# TEST-ONLY deployment helper for the disposable 设备A test device.
+# TEST-ONLY deployment helper for a disposable test device.
 # WARNING: edits the LSPosed SQLite config, deletes old module configs, and
 # restarts the Android framework. Never run this on a daily/production device.
 # Set CONFIRM_TEST_DEVICE=1 to acknowledge the target is disposable.
-# Target via DEVICE_SERIAL (default <TEST_DEVICE_SERIAL>); optional ADB_SERVER_PORT.
+# Target via required DEVICE_SERIAL=<serial>; optional ADB_SERVER_PORT.
 # Requires: adb, sqlite3, root (KernelSU) on the device.
 set -euo pipefail
 
@@ -15,7 +15,7 @@ fi
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
-DEVICE_SERIAL=${DEVICE_SERIAL:-<TEST_DEVICE_SERIAL>}
+DEVICE_SERIAL=${DEVICE_SERIAL:?Set DEVICE_SERIAL to the disposable test device serial}
 ADB_BIN=${ADB:-adb}
 ADB_ARGS=()
 if [[ -n "${ADB_SERVER_PORT:-}" ]]; then

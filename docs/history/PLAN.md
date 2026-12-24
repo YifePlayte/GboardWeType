@@ -1,3 +1,5 @@
+> 注：本文历史记录中的 UIN、设备码、设备组 ID、匹配码等已替换为占位符；测试设备编号已泛化。
+
 > 历史记录：本文保留开发过程、逆向结论与真机验证记录，部分版本/接口结论已过时；
 > 当前架构与数据流见 `docs/ARCHITECTURE.md`，以代码和该文档为准。
 
@@ -1117,7 +1119,7 @@ python3 scripts/prepare_engine.py --engine-version 4.0.2 /path/to/apk
 
 ## 修复 tjmx 选「碳基」吞 m（2026-12-21）
 
-- **现象**：设备B 上输入 `tjmx` 选「碳基」后变成「碳基x」，`m` 丢失。
+- **现象**：设备B上输入 `tjmx` 选「碳基」后变成「碳基x」，`m` 丢失。
 - **根因**：引擎在 26 键本地纠错下把 `tjm` 以 `edit_pinyin_once` 纠错匹配成
   「碳基」（`tan ji`），候选 `cover_input_len=3`，选择后自然只剩 `x`。
 - **官方对照**：微信输入法 4.0.2 的 MMKV 设置中 `ime_enable_plus_mode=true`；
@@ -1553,7 +1555,7 @@ python3 scripts/prepare_engine.py --engine-version 4.0.2 /path/to/apk
   - Gboard 启动时 `WeTypeKernel.setup()` 读到 `engine_imported=false`，用 Gboard 自己 uid 清空其 guest 目录（`assets/`、`lib/`、`work/`、`engine.payload`、导入 APK/meta 等）并跳过全部 hook。
   - 导入/替换：模块用最小 root 命令只写入 `app_wetype_engine_guest/engine-import.{apk,meta.json}`（meta 带新的 `importId`），不执行任何 `rm`；`EngineDaemon` 在 Gboard 进程内比较 marker 中的 `importId`，不一致时先清理自己目录下旧提取载荷再重新提取，避免旧版本残留。
 - **未导入提示**：首页状态卡片保持简短提示（请先在下方「微信输入法引擎」导入官方 APK）；「微信输入法引擎」页显示所需官方版本信息：版本名称 `4.0.2`、版本号 `60201`、校验用 `SHA-256`（同时 APK 的 MD5 为 `c7e916d7e4f16696efd46cc8e8c86b24`）。
-- **验证**：设备A 上清除后 Gboard 下次启动清空 guest 目录并跳过 hook；重新导入后从零提取、`WeType kernel ready`/`WeType engine ready` 正常；导入/清除后默认输入法仍保持 Gboard。
+- **验证**：设备A上清除后 Gboard 下次启动清空 guest 目录并跳过 hook；重新导入后从零提取、`WeType kernel ready`/`WeType engine ready` 正常；导入/清除后默认输入法仍保持 Gboard。
 - **UI**：移除「清除已导入的 APK」条目多余的 `summary = ""` 占位。
 
 
@@ -1667,7 +1669,7 @@ python3 scripts/prepare_engine.py --engine-version 4.0.2 /path/to/apk
 **建议（按收益/成本排序）**：
 
 1. 把版本偏移、哈希、命令/协议常量收敛为单一真源（例如一个 JSON/生成脚本同时产出 Kotlin 与 Python 所需 spec，或 Python 直接调用 Kotlin 同一份校验逻辑），并在导入时校验 ELF 结构、函数字节模式与 cave 区域有足够空间。
-2. 为每个受支持版本保留一组**最小自动登录/候选冒烟检查**：导入后验证 `libwxhld.so` 两处补丁字节、`libime_net.so` 真实加载、`Cronet network login result 0`、候选生成与一次云同步响应；换版前在 设备A 上跑完再发布。
+2. 为每个受支持版本保留一组**最小自动登录/候选冒烟检查**：导入后验证 `libwxhld.so` 两处补丁字节、`libime_net.so` 真实加载、`Cronet network login result 0`、候选生成与一次云同步响应；换版前在 设备A上跑完再发布。
 3. 若要彻底移除网络桥重实现，先把 `WeChatPairing` 的身份/密钥/设备组 API 迁移到 wetap 身份（复用 `libwetap_business`/`libime_net` 原生任务接口，避免再复制 `api_v2`），并用 `InitInfo.uin = work/b/uin.txt`（wetap uin）启动真实 `libime_net`；在此之前不要把配对身份 uin 传给真实引擎网络登录。
 4. 在迁移完成前保持宿主桥为显式、可替换的边界层（`gwt_net_*` 接口+独立 `ApiClient`），并清理未使用的旧 wetap 代码或将其明确标为迁移预备；不要在多个 Kotlin/C 文件中继续扩散新的协议常量。
 5. 长期目标是使用真实 `libime_net`/`libwxhld_jni` 的网络栈，减少自实现协议对微信服务端升级的脆弱性；当前已证明只差身份统一与配置对齐，而非网络栈不可用。

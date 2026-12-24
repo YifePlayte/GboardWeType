@@ -60,7 +60,7 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
   - 承接按键分发、append/backspace/commit/fetch、候选/联想发布、分页预取与引擎事件。
   - 不直接依赖 `GboardRefs`、Gboard 反射或候选渲染器；只通过窄端口与纯状态组件工作：`WeTypeShellState`、`WeTypeKeyRouter`、`WeTypeCandidatePaging`、`WeTypeCompositionPipeline`、`WeTypeEditorHost`、`WeTypeCandidateHost`。
   - `WeTypeCandidateHost` 额外承接 Gboard 动作码/标点转换、阅读列候选解析、候选列表与联想候选对象构建；`WeTypeKernel` 适配层持有 `GboardRefs` 并只做 hook 注册/回调转发。
-- **可独立 JVM 单测的组件**：ShellFormatter/ShellState、KeyRouter、CandidatePaging、CompositionPipeline、ClipboardPolicy/Media、协议 fixtures 等；Gboard 集成行为由 设备A 回归覆盖（T9/26 键、回删、空格提交、联想条、删除、标点、清除恢复）。
+- **可独立 JVM 单测的组件**：ShellFormatter/ShellState、KeyRouter、CandidatePaging、CompositionPipeline、ClipboardPolicy/Media、协议 fixtures 等；Gboard 集成行为由设备A回归覆盖（T9/26 键、回删、空格提交、联想条、删除、标点、清除恢复）。
 
 ## 身份与协议
 
@@ -121,7 +121,7 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
 - 真机回归：`scripts/regression_test_device.sh` 自动执行安装、UI smoke、导入官方 APK、
   启动校验、T9/26 键输入、组合回删、空格提交、联想条显示/隐藏、删除、标点、清除与恢复；
   同时恢复 Gboard subtype 历史与默认输入法；MediaStore/剪贴板图片沿用临时 helper
-  手工回归。设备B 仅安装更新/只读。
+  手工回归。设备B仅安装更新/只读。
 - Gboard 兼容矩阵见 `docs/GBOARD_COMPATIBILITY.md`，引擎升级见
   `docs/ENGINE_UPGRADE.md`。
 
