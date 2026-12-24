@@ -86,9 +86,9 @@
 - [x] **历史研究文档整理**：确认 `docs/research/` 属于 GboardCloudPinyin 时期历史资料，已归档到 `docs/history/research/`，README 文档树同步。
   - 验收：当前文档与历史资料边界清楚。
 
-### 5E 需要确认的发布/分支事项
+### 5E 需要确认的发布事项
 
-- [ ] **分支策略**：`master` 落后 `clean`（`27a4ce8` vs `clean` HEAD），确认是把 `master` 快进到 `clean`、删除 `master`，还是保持现状。
+- [x] **分支策略**：已删除旧 `master`（`27a4ce8`）并将 `clean` 重命名为 `master`，仓库仅保留单一 `master` 分支。
 - [ ] **CI 启用**：`.github/workflows/ci.yml.disabled` 改名启用并配置四个签名 secrets（`SIGNING_KEYSTORE_BASE64`/`SIGNING_STORE_PASSWORD`/`SIGNING_KEY_ALIAS`/`SIGNING_KEY_PASSWORD`）。
 - [ ] **正式签名 release 验证**：提供 keystore 环境变量后构建并 `apksigner verify --print-certs`；验证完成后删除外部 bundle `仓库外备份 bundle`。
 
@@ -97,7 +97,7 @@
 - **5B 输入级设备回归 / UI 配对端到端**：已新增 `regression_test_device.sh` 覆盖安装/UI/导入/引擎启动/清除/恢复；MediaStore 与剪贴板图片仍依赖临时 helper APK，输入级键盘操作/配对 UI 自动化依赖屏幕与界面文案，维护成本高，待 CI/设备农场或真实需求出现时再扩展。
 - **5C 更深拆分**：`WeTypeKernel` 已拆出输入适配、候选渲染、ShellState/Formatter、CloudRuntime、EngineConfig，但组合流程仍与 Gboard hook 强耦合，继续拆风险高；`jinterop.c` 的 JNI 表/命令协议已转为真实编译单元与内部头文件，但候选/会话主体仍约 2733 行，继续拆需收敛大量共享状态，收益低于复杂度；`ClipboardSync` 已拆出 Policy/Media/ImageStore/Transfer，剩余生命周期/状态/应用保持在同一对象，避免回调接口碎片化。
 - **5D detekt/ktlint**：会新增插件依赖、校验元数据和大基线；当前 `:app:check` 已包含 JVM 单测、native 测试与 Android lint，暂不叠加额外风格门禁。
-- **5E 分支/CI/正式签名/bundle**：需要用户确认或提供 secrets/keystore，无法由助手单方面决定。
+- **5E CI/正式签名/bundle**：需要用户确认或提供 secrets/keystore，无法由助手单方面决定。
 
 ## 建议执行顺序
 
@@ -106,11 +106,11 @@
 3. Phase 5B（自动化测试与设备回归）
 4. Phase 5C（残余文件拆分）
 5. Phase 5D（质量门禁与仓库收尾）
-6. Phase 5E（需确认：分支、CI、正式签名/bundle）
+6. Phase 5E（需确认：CI、正式签名/bundle）
 
 ## 需要确认的点
 
 - 许可证已采用 GPL-3.0。
 - 剪贴板发送端已用现有设备组完成真机验证（测试图片可能短时同步到 设备B）。
-- 设备B 已恢复并更新到 `20261224.25`（仅安装更新/只读，默认 Gboard 未变）。
-- Phase 5E 的分支策略、CI 启用、正式签名 keystore 与外部 bundle 删除时机。
+- 设备B 已更新到 `20261224.39`（仅安装更新/只读，默认 Gboard 未变）。
+- Phase 5E 的 CI 启用、正式签名 keystore 与外部 bundle 删除时机。
