@@ -11,12 +11,13 @@
 ├── EngineImport + PrivilegedFs（root 导入/清理/guest 文件）
 ├── RootShell（libsu 封装、超时/错误码、root 探测）
 ├── IdentitySync / DeviceGroupSync / EngineBridge
-├── WeChatPairing API + WeChatCodec / WeChatTransport / WeChatIdentity
+├── WeChatPairing API + WeChatCodec / WeChatTransport / WeChatIdentity / WeChatIdentityManager
 └── 无 Service/常驻线程；关闭界面后不保留后台组件
 
 Gboard 进程 (com.google.android.inputmethod.latin)
 ├── LSPosed 注入 WeTypeKernel
 │   ├── WeTypeCandidateRenderer（候选对象构建/反射）
+│   ├── WeTypeInputAdapter（按键解析/会话 profile/输入上下文）
 │   ├── WeTypeCloudRuntime（推送/设备组/广播/运行诊断）
 │   └── GboardCompatibility（版本检查，失败禁用内核并提示）
 ├── DexKitCache：解析 Gboard 内部类与字段

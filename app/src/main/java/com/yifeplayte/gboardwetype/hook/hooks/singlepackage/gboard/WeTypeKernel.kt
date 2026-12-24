@@ -82,7 +82,6 @@ object WeTypeKernel : BaseHook() {
     private const val SNAPSHOT_TOKEN_KEY = EngineProtocol.TOKEN_KEY
     private const val MODULE_PACKAGE = "com.yifeplayte.gboardwetype"
     private const val MIN_INPUT_LENGTH = 1
-    private const val MAX_CONTEXT_CHARS = 2000
     private const val ENGINE_RETRY_MILLIS = 30_000L
     @Volatile
     private var lastSpaceTapAt = 0L
@@ -1018,79 +1017,14 @@ object WeTypeKernel : BaseHook() {
 
     // ---------- own composition (Gboard's Chinese HMM is bypassed) ----------
 
-    private data class SoftKey(
-        val code: Int,
-        val text: String?,
-        val data: Any?,
-        val intention: String? = null,
-        /** True when the event carries a physical KeyEvent (hardware keyboard). */
-        val physical: Boolean = false,
-        /** Key action enum name (PRESS / SLIDE_LEFT / UP...). */
-        val action: String? = null,
-    )
+    private fun eventItems(event: Any): Array<*>? =
+        refs?.let { WeTypeInputAdapter.eventItems(it, event) }
 
-    private fun eventItems(event: Any): Array<*>? {
-        val refs = refs ?: return null
-        val arr = runCatching { refs.fieldKeyItems.get(event) as? Array<*> }.getOrNull()
-        return arr?.takeIf { it.isNotEmpty() }
-    }
+    private fun eventCodeOf(event: Any?): Int? =
+        refs?.let { WeTypeInputAdapter.eventCodeOf(it, event) }
 
-    /**
-     * Event code: `adao.a()` returns the first key item code; resolved by
-     * signature `()I` on the key event class (GboardRefs.methodKeyEventCode).
-     */
-    private fun eventCodeOf(event: Any?): Int? {
-        if (event == null) return null
-        val refs = refs ?: return null
-        return runCatching { refs.methodKeyEventCode.invoke(event) as? Int }.getOrNull()
-    }
-
-    private fun readSoftKey(event: Any): SoftKey? {
-        val refs = refs ?: return null
-        // Gboard's pinyin decoder ignores key action DOWN/UP
-        // (AbstractHmmPinyinDecodeProcessor.o checks adao.a against agkm.h/i);
-        // physical DOWN is still action PRESS and is handled below via its
-        // KeyEvent action.
-        val action = runCatching { refs.fieldKeyAction.get(event)?.toString() }.getOrNull()
-        if (action == "DOWN" || action == "UP") return null
-        val keyEvent = runCatching {
-            refs.fieldKeyKeyEvent?.get(event) as? android.view.KeyEvent
-        }.getOrNull()
-        val physical = keyEvent != null
-        val array = eventItems(event)
-        if (array != null) {
-            val readingSelect = refs.actions["READING_TEXT_SELECT"]
-            val plainText = refs.actions["PLAIN_TEXT"]
-            val alphabet = refs.actions["ALPHABET"]
-            for (item in array) {
-                if (item == null) continue
-                val code = runCatching {
-                    refs.fieldKeyItemCode.getInt(item)
-                }.getOrNull() ?: continue
-                val data = runCatching { refs.fieldKeyItemData.get(item) }.getOrNull()
-                // Positive codes are Android keycodes. Negative codes are
-                // Gboard special actions resolved from its keycode table; the
-                // decoder consumes only text keys (PLAIN_TEXT/ALPHABET) and
-                // READING_TEXT_SELECT. Other negative codes are internal
-                // notices (e.g. SHOW_KEYBOARD_VIEW carrying an agpa enum).
-                if (code < 0 &&
-                    code != readingSelect &&
-                    code != plainText &&
-                    code != alphabet
-                ) continue
-                val intention = runCatching {
-                    refs.fieldKeyItemIntention.get(item)?.toString()
-                }.getOrNull()
-                return SoftKey(code, data as? String, data, intention, physical, action)
-            }
-        }
-        if (keyEvent == null || keyEvent.action != android.view.KeyEvent.ACTION_DOWN) {
-            return null
-        }
-        val chars = keyEvent.unicodeChar.takeIf { it > 0 }
-            ?.let { String(Character.toChars(it)) }
-        return SoftKey(keyEvent.keyCode, chars, chars, physical = true, action = action)
-    }
+    private fun readSoftKey(event: Any): SoftKey? =
+        refs?.let { WeTypeInputAdapter.readSoftKey(it, event) }
 
     /** Handles a key event through the p/b dispatch hooks; true if consumed. */
     private fun handleKeyEventHook(event: Any?): Boolean {
@@ -1994,31 +1928,8 @@ object WeTypeKernel : BaseHook() {
      * WeType's l1.t()/WxHldService.n() treats IME_FLAG_NO_ENTER_ACTION as
      * actionType 1 (Go) on the normal keyboard, which i0.J2 maps to 0.
      */
-    private fun buildSessionProfile(editorInfo: android.view.inputmethod.EditorInfo): EngineSessionProfile {
-        val inputType = editorInfo.inputType and 0xfff
-        val appScene = if (inputType == 33 || inputType == 209) 2 else 0
-        val action = editorInfo.imeOptions and android.view.inputmethod.EditorInfo.IME_MASK_ACTION
-        val noEnterAction = editorInfo.imeOptions and
-            android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0
-        val returnKeyType = if (noEnterAction) {
-            0
-        } else when (action) {
-            android.view.inputmethod.EditorInfo.IME_ACTION_GO -> 1
-            android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH -> 6
-            android.view.inputmethod.EditorInfo.IME_ACTION_SEND -> 7
-            android.view.inputmethod.EditorInfo.IME_ACTION_NEXT -> 4
-            android.view.inputmethod.EditorInfo.IME_ACTION_DONE -> 9
-            android.view.inputmethod.EditorInfo.IME_ACTION_PREVIOUS -> -1
-            else -> 0
-        }
-        return EngineSessionProfile(
-            appName = editorInfo.packageName.orEmpty(),
-            appScene = appScene,
-            returnKeyType = returnKeyType,
-            textPlaceholder = editorInfo.hintText?.toString().orEmpty(),
-            inputType = editorInfo.inputType,
-        )
-    }
+    private fun buildSessionProfile(editorInfo: android.view.inputmethod.EditorInfo): EngineSessionProfile =
+        WeTypeInputAdapter.buildSessionProfile(editorInfo)
 
     /**
      * Reads the committed text around the cursor like Gboard's
@@ -2026,50 +1937,19 @@ object WeTypeKernel : BaseHook() {
      * and WeType's `WxHldService.E1` (ExtractedText + selection). Sent through
      * the official `WxhldApi.set_text_around_cursor` (`TextAroundCursor`).
      */
-    private fun captureInputContext(reason: Int): EngineInputContext? {
-        val connection = imeService?.currentInputConnection ?: return null
-        val extracted = runCatching {
-            connection.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)
-        }.getOrNull()
-        val text: CharSequence
-        var start: Int
-        var end: Int
-        if (extracted != null) {
-            text = extracted.text ?: ""
-            start = extracted.selectionStart
-            end = extracted.selectionEnd
-        } else {
-            val before = runCatching { connection.getTextBeforeCursor(MAX_CONTEXT_CHARS, 0) }.getOrNull()?.toString().orEmpty()
-            val selected = runCatching { connection.getSelectedText(0) }.getOrNull()?.toString().orEmpty()
-            val after = runCatching { connection.getTextAfterCursor(MAX_CONTEXT_CHARS, 0) }.getOrNull()?.toString().orEmpty()
-            return EngineInputContext(
-                before = before.toString().takeLast(MAX_CONTEXT_CHARS),
-                on = selected.toString().take(MAX_CONTEXT_CHARS),
-                after = after.toString().take(MAX_CONTEXT_CHARS),
-                clipboard = if (reason == 8) clipboardText() else "",
-                reason = reason,
-            )
-        }
-        if (start > end) { val t = start; start = end; end = t }
-        start = start.coerceIn(0, text.length)
-        end = end.coerceIn(start, text.length)
-        val before = text.substring(0, start).takeLast(MAX_CONTEXT_CHARS)
-        val on = text.substring(start, end).take(MAX_CONTEXT_CHARS)
-        val after = text.substring(end).take(MAX_CONTEXT_CHARS)
-        val clipboard = if (reason == 8) clipboardText() else ""
-        Log.i(
-            "WeType input context reason=$reason before=${before.length} on=${on.length} " +
-                "after=${after.length}"
+    private fun captureInputContext(reason: Int): EngineInputContext? =
+        WeTypeInputAdapter.captureInputContext(
+            imeService?.currentInputConnection,
+            reason,
+            ::clipboardText,
         )
-        return EngineInputContext(before, on, after, clipboard, reason)
-    }
 
     private fun clipboardText(): String {
         val manager = imeService?.getSystemService(android.content.ClipboardManager::class.java)
             ?: return ""
         return runCatching {
             manager.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-        }.getOrDefault("").take(MAX_CONTEXT_CHARS)
+        }.getOrDefault("").take(WeTypeInputAdapter.MAX_CONTEXT_CHARS)
     }
 
     private fun resetShellEmpty() {
