@@ -57,10 +57,12 @@ fun RestartScopeDialog(targets: List<String>, showDialog: MutableState<Boolean>)
                     if (!restarting) {
                         restarting = true
                         scope.launch {
-                            withContext(Dispatchers.IO) {
-                                targets.forEach { HostRestart.restart(it) }
+                            val ok = withContext(Dispatchers.IO) {
+                                targets.map { HostRestart.restart(context, it) }.all { it }
                             }
-                            Toast.makeText(context, finishedText, Toast.LENGTH_SHORT).show()
+                            if (ok) {
+                                Toast.makeText(context, finishedText, Toast.LENGTH_SHORT).show()
+                            }
                             restarting = false
                             dismissState?.invoke()
                         }

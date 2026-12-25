@@ -2,10 +2,10 @@ package com.yifeplayte.weboard.engine
 
 import android.content.Context
 import android.net.Uri
-import android.util.Log
 import com.yifeplayte.weboard.R
+import com.yifeplayte.weboard.utils.EngineBridge
+import com.yifeplayte.weboard.utils.EngineProtocol
 import com.yifeplayte.weboard.utils.HostRestart
-import com.yifeplayte.weboard.utils.RootShell
 import com.yifeplayte.weboard.utils.SharedPreferences.mSP
 import com.yifeplayte.weboard.utils.SharedPreferences.put
 import org.json.JSONObject
@@ -19,12 +19,6 @@ data class EngineApkMeta(
     val importId: String = "",
 )
 
-sealed interface GuestPayloadResult {
-    data object UpToDate : GuestPayloadResult
-    data object Refreshed : GuestPayloadResult
-    data class Failed(val message: String) : GuestPayloadResult
-}
-
 data class EngineRuntimeStatus(
     val hookFailures: List<String> = emptyList(),
     val engineError: String = "",
@@ -35,8 +29,9 @@ data class EngineRuntimeStatus(
  * Module-app side of runtime engine import: copies the user-selected official
  * WeType APK into module-private storage and validates it by SHA-256.
  *
- * The module app pushes a copy into Gboard's private guest directory via root
- * (libsu), because Gboard runs under a different UID.
+ * Gboard's hooked process pulls the APK/metadata from [EnginePayloadProvider]
+ * itself, so importing and clearing never need root. Only restarting Gboard
+ * goes through [HostRestart].
  */
 object EngineImport {
     private const val DIR_NAME = "wetype"
@@ -61,9 +56,6 @@ object EngineImport {
     }.getOrNull()
 
     fun importFromUri(context: Context, uri: Uri): Result<EngineApkMeta> = runCatching {
-        if (!RootShell.isRootAvailable(force = true)) {
-            error(context.getString(R.string.root_required))
-        }
         val dir = File(context.filesDir, DIR_NAME).apply { mkdirs() }
         val apk = File(dir, APK_NAME)
         val part = File(dir, "$APK_NAME.part")
@@ -91,135 +83,57 @@ object EngineImport {
             .put("size", meta.size)
             .put("importId", meta.importId)
             .toString()
-        pushToGboardGuest(context, part, metaJson)
         if (!part.renameTo(apk)) {
             part.copyTo(apk, overwrite = true)
             part.delete()
         }
         File(dir, META_NAME).writeText(metaJson)
         mSP.put(EngineGuest.PREF_IMPORTED, true)
-        HostRestart.restartGboard()
+        HostRestart.restartGboard(context)
         meta
     }.onFailure {
         File(File(context.filesDir, DIR_NAME), "$APK_NAME.part").delete()
     }
 
-    private fun pushToGboardGuest(context: Context, apkPart: File, metaJson: String) {
-        val result = PrivilegedFs.pushEngineImport(apkPart, metaJson, timeoutSeconds = 120L)
-        Log.i(
-            "WeBoard",
-            "engine push ok=${result.isSuccess} out=${result.out.joinToString("|")} " +
-                "err=${result.err.joinToString("|")}",
-        )
-        if (result.rootUnavailable) {
-            error(context.getString(R.string.root_required))
-        }
-        if (!result.isSuccess || result.out.none { it.trim() == "OK" }) {
-            error(
-                context.getString(
-                    R.string.engine_import_write_failed,
-                    result.errorSummary(),
-                )
-            )
-        }
-    }
-
     fun clear(context: Context) {
-        if (!RootShell.isRootAvailable(force = true)) {
-            error(context.getString(R.string.root_required))
-        }
         val dir = File(context.filesDir, DIR_NAME)
         dir.listFiles()?.forEach { it.delete() }
+        dir.delete()
         // Gboard sees the flag on its next start, removes its own guest files
         // and skips installing hooks.
         mSP.put(EngineGuest.PREF_IMPORTED, false)
-        HostRestart.restartGboard()
-        // Remove guest state immediately too; do not leave engine payload or
-        // clipboard/dex prefs on disk if Gboard is not started again.
-        val cleanup = PrivilegedFs.deleteEngineState(timeoutSeconds = 30L)
-        if (cleanup.rootUnavailable) {
-            error(context.getString(R.string.root_required))
-        }
-        if (!cleanup.isSuccess) {
-            val reason = cleanup.errorSummary()
-            Log.w("WeBoard", "guest cleanup failed: $reason")
-            error(reason)
-        }
+        clearGuestState(context)
+        HostRestart.restartGboard(context)
     }
 
-    /**
-     * Re-pushes the already imported APK to Gboard when the guest payload
-     * was extracted by an older module version. Gboard itself cannot read the
-     * module's private APK, so this runs from the module UI process via root.
-     */
-    fun ensureGuestPayload(context: Context): GuestPayloadResult {
-        if (!RootShell.isRootAvailable()) {
-            return GuestPayloadResult.Failed(context.getString(R.string.root_required))
-        }
-        val apk = apkFile(context)
-        val localMetaFile = metaFile(context)
-        if (!apk.isFile || !localMetaFile.isFile) {
-            return GuestPayloadResult.Failed(context.getString(R.string.engine_guest_local_missing))
-        }
-        val meta = readMeta(context)
-            ?: return GuestPayloadResult.Failed(context.getString(R.string.engine_guest_local_missing))
-        val rawMeta = runCatching { JSONObject(localMetaFile.readText()) }.getOrNull()
-            ?: return GuestPayloadResult.Failed(context.getString(R.string.engine_guest_local_missing))
-        var importId = rawMeta.optString("importId")
-        if (importId.isBlank()) {
-            importId = System.currentTimeMillis().toString()
-            rawMeta.put("importId", importId)
-            localMetaFile.writeText(rawMeta.toString())
-        }
-        val metaJson = rawMeta.toString()
-        val expected = EngineGuest.importedMarker(meta.version, meta.sha256, importId)
-        val guestMarker = PrivilegedFs.readGuestText(EngineGuest.MARKER_NAME)
-        val guestMeta = PrivilegedFs.readGuestText(EngineGuest.META_NAME)
-        val guestImportId = guestMeta?.let {
-            runCatching { JSONObject(it).optString("importId") }.getOrNull()
-        }
-        if (guestMarker == expected && guestImportId == importId) {
-            return GuestPayloadResult.UpToDate
-        }
-        val actualSha = runCatching { sha256Of(apk) }.getOrNull()
-        if (!actualSha.equals(meta.sha256, ignoreCase = true)) {
-            Log.w("WeBoard", "imported engine APK hash mismatch; re-import required")
-            return GuestPayloadResult.Failed(context.getString(R.string.engine_guest_hash_mismatch))
-        }
-        return runCatching {
-            pushToGboardGuest(context, apk, metaJson)
-            mSP.put(EngineGuest.PREF_IMPORTED, true)
-            HostRestart.restartGboard()
-            GuestPayloadResult.Refreshed
-        }.getOrElse { error ->
-            Log.w("WeBoard", "guest payload refresh failed", error)
-            GuestPayloadResult.Failed(
-                error.message?.takeIf { it.isNotBlank() }
-                    ?: context.getString(R.string.engine_import_write_failed, error.javaClass.simpleName)
+    private fun clearGuestState(context: Context) {
+        runCatching {
+            EngineBridge.requestBlocking(
+                context,
+                EngineProtocol.ACTION_CLEAR_ENGINE,
+                timeoutMillis = 1500L,
             )
         }
     }
 
-    private fun sha256Of(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(1 shl 20)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                digest.update(buffer, 0, n)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+    /** Reads the unified identity persisted by the Gboard process. */
+    fun readGuestIdentity(context: Context): String? {
+        val data = EngineBridge.requestBlocking(
+            context,
+            EngineProtocol.ACTION_GET_IDENTITY,
+            timeoutMillis = 1500L,
+        ) ?: return null
+        return data.optString("identity").trim().takeIf { it.isNotEmpty() }
     }
 
-    /** Reads the unified identity persisted by the Gboard process after migration. */
-    fun readGuestIdentity(): String? = PrivilegedFs.readGuestText(EngineGuest.IDENTITY_NAME)
-
-    /** Reads hook/engine health written by the Gboard process. */
-    fun readRuntimeStatus(): EngineRuntimeStatus? = runCatching {
-        val raw = PrivilegedFs.readGuestText(EngineGuest.STATUS_NAME) ?: return null
-        val json = JSONObject(raw)
+    /** Reads hook/engine health reported by the Gboard process. */
+    fun readRuntimeStatus(context: Context): EngineRuntimeStatus? = runCatching {
+        val json = EngineBridge.requestBlocking(
+            context,
+            EngineProtocol.ACTION_RUNTIME_STATUS,
+            timeoutMillis = 1500L,
+        ) ?: return null
+        if (json.length() == 0) return null
         val failures = ArrayList<String>()
         json.optJSONArray("hookFailures")?.let { array ->
             for (i in 0 until array.length()) {
@@ -233,14 +147,14 @@ object EngineImport {
         )
     }.getOrNull()
 
-    /** Pushes a unified identity into the Gboard guest dir (used during UI sync). */
-    fun writeGuestIdentity(json: String): Result<Unit> {
-        val result = PrivilegedFs.writeGuestText(EngineGuest.IDENTITY_NAME, json)
-        if (!result.isSuccess) {
-            val message = result.errorSummary()
-            Log.w("WeBoard", "identity write failed: $message")
-            return Result.failure(java.io.IOException(message))
-        }
-        return Result.success(Unit)
+    /** Pushes a unified identity into the Gboard guest dir when Gboard is running. */
+    fun writeGuestIdentity(context: Context, json: String): Boolean {
+        val payload = JSONObject().put("identity", json)
+        return EngineBridge.requestBlocking(
+            context,
+            EngineProtocol.ACTION_SET_IDENTITY,
+            payload,
+            timeoutMillis = 1500L,
+        ) != null
     }
 }

@@ -13,7 +13,10 @@ import org.json.JSONObject
 import java.io.IOException
 import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -37,6 +40,10 @@ object EngineProtocol {
     const val ACTION_HOTWORDS_DELETE = "hotwords_delete"
     const val ACTION_GROUP_SYNC = "group_sync"
     const val ACTION_GROUP_CHANGED = "com.yifeplayte.weboard.GROUP_CHANGED"
+    const val ACTION_GET_IDENTITY = "get_identity"
+    const val ACTION_SET_IDENTITY = "set_identity"
+    const val ACTION_RUNTIME_STATUS = "runtime_status"
+    const val ACTION_CLEAR_ENGINE = "clear_engine"
 }
 
 object EngineBridge {
@@ -117,5 +124,62 @@ object EngineBridge {
             }
         }
         return result ?: throw IOException("engine_timeout")
+    }
+
+    /**
+     * Blocking variant for background callers that need a best-effort reply
+     * from Gboard (identity/runtime status/clear). Returns null if the engine
+     * process is not running or does not answer in time.
+     *
+     * Must be called off the main thread.
+     */
+    fun requestBlocking(
+        context: Context,
+        action: String,
+        payload: JSONObject = JSONObject(),
+        timeoutMillis: Long = 1500L,
+    ): JSONObject? {
+        val token = ensureToken()
+        if (token.isBlank()) return null
+        val requestId = UUID.randomUUID().toString()
+        val appContext = context.applicationContext
+        val latch = CountDownLatch(1)
+        val result = AtomicReference<Intent?>()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context, intent: Intent) {
+                if (intent.getStringExtra(EngineProtocol.EXTRA_TOKEN) != token) return
+                if (intent.getStringExtra(EngineProtocol.EXTRA_REQUEST_ID) != requestId) return
+                result.set(intent)
+                latch.countDown()
+            }
+        }
+        val registered = runCatching {
+            appContext.registerReceiver(
+                receiver,
+                IntentFilter(EngineProtocol.ACTION_REPLY),
+                Context.RECEIVER_EXPORTED,
+            )
+        }.isSuccess
+        if (!registered) return null
+        return try {
+            val intent = Intent(EngineProtocol.ACTION_REQUEST)
+                .setPackage(hostPackage())
+                .putExtra(EngineProtocol.EXTRA_TOKEN, token)
+                .putExtra(EngineProtocol.EXTRA_REQUEST_ID, requestId)
+                .putExtra(EngineProtocol.EXTRA_ACTION, action)
+                .putExtra(EngineProtocol.EXTRA_PAYLOAD, payload.toString())
+            appContext.sendBroadcast(intent)
+            if (!latch.await(timeoutMillis, TimeUnit.MILLISECONDS)) return null
+            val reply = result.get() ?: return null
+            if (!reply.getBooleanExtra(EngineProtocol.EXTRA_OK, false)) return null
+            val data = reply.getStringExtra(EngineProtocol.EXTRA_DATA).orEmpty()
+            runCatching {
+                if (data.isBlank()) JSONObject() else JSONObject(data)
+            }.getOrNull()
+        } catch (_: InterruptedException) {
+            null
+        } finally {
+            runCatching { appContext.unregisterReceiver(receiver) }
+        }
     }
 }

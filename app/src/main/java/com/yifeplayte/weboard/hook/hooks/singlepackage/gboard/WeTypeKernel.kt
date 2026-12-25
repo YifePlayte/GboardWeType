@@ -13,6 +13,7 @@ import com.yifeplayte.weboard.hook.utils.ModuleApk
 import com.yifeplayte.weboard.hook.utils.XSharedPreferences
 import com.yifeplayte.weboard.engine.EngineDaemon
 import com.yifeplayte.weboard.engine.EngineGuest
+import com.yifeplayte.weboard.engine.EngineGuestSync
 import com.yifeplayte.weboard.engine.PinyinEngine
 import com.yifeplayte.weboard.engine.RuntimeDiagnostics
 import com.yifeplayte.weboard.engine.WeTypeCos
@@ -171,6 +172,7 @@ object WeTypeKernel : BaseHook() {
             return
         }
         val baseDir = context.getDir(EngineGuest.DIR_NAME, Context.MODE_PRIVATE)
+        EngineGuestSync.syncMetaFromModule(context, baseDir)
         val meta = File(baseDir, EngineGuest.META_NAME)
         if (!EngineGuest.isImported(meta)) {
             releaseRuntime(context, "engine metadata invalid", clearClipboard = true)
@@ -212,8 +214,6 @@ object WeTypeKernel : BaseHook() {
             releaseRuntime(context, "module APK missing", clearClipboard = false)
             return
         } else {
-            // Dedicated app-private dir: does not overlap Gboard's own files.
-            val baseDir = context.getDir("wetype_engine_guest", Context.MODE_PRIVATE)
             val identityJson = XSharedPreferences.getString(IDENTITY_KEY, "")
             val uin = runCatching {
                 if (identityJson.isBlank()) "" else
@@ -225,6 +225,11 @@ object WeTypeKernel : BaseHook() {
                 uin = uin,
                 identityJson = identityJson,
                 logEnabled = XSharedPreferences.getBoolean(ENGINE_LOG_SWITCH, false),
+                prepareImportedApk = {
+                    check(EngineGuestSync.copyApkFromModule(context, baseDir)) {
+                        "failed to pull imported engine APK from module"
+                    }
+                },
             )
             engine = daemon
             weTypeEngine = daemon
@@ -245,6 +250,35 @@ object WeTypeKernel : BaseHook() {
                         val requestId = intent.getStringExtra(EngineProtocol.EXTRA_REQUEST_ID).orEmpty()
                         val action = intent.getStringExtra(EngineProtocol.EXTRA_ACTION).orEmpty()
                         val payloadRaw = intent.getStringExtra(EngineProtocol.EXTRA_PAYLOAD).orEmpty()
+                        if (action == EngineProtocol.ACTION_CLEAR_ENGINE) {
+                            runCatching {
+                                val reply = Intent(EngineProtocol.ACTION_REPLY)
+                                    .setPackage(MODULE_PACKAGE)
+                                    .putExtra(EngineProtocol.EXTRA_TOKEN, token)
+                                    .putExtra(EngineProtocol.EXTRA_REQUEST_ID, requestId)
+                                    .putExtra(EngineProtocol.EXTRA_OK, true)
+                                receiverContext.sendBroadcast(reply)
+                            }
+                            mainHandler.post {
+                                releaseRuntime(context, "engine cleared", clearClipboard = true)
+                                runCatching { baseDir.deleteRecursively() }
+                                DexKitCache.clearCache(context)
+                                Log.lsposed("WeType kernel skipped: engine cleared")
+                            }
+                            return
+                        }
+                        if (!runtimeActive) {
+                            runCatching {
+                                val reply = Intent(EngineProtocol.ACTION_REPLY)
+                                    .setPackage(MODULE_PACKAGE)
+                                    .putExtra(EngineProtocol.EXTRA_TOKEN, token)
+                                    .putExtra(EngineProtocol.EXTRA_REQUEST_ID, requestId)
+                                    .putExtra(EngineProtocol.EXTRA_OK, false)
+                                    .putExtra(EngineProtocol.EXTRA_ERROR, "engine_offline")
+                                receiverContext.sendBroadcast(reply)
+                            }
+                            return
+                        }
                         executor.execute {
                             var ok = true
                             var error = ""
@@ -324,6 +358,29 @@ object WeTypeKernel : BaseHook() {
                                             payload.optLong("hotWordVersion", 0L),
                                         )
                                         data = JSONObject().put("ok", true)
+                                    }
+                                    EngineProtocol.ACTION_GET_IDENTITY -> {
+                                        val guest = runCatching {
+                                            File(baseDir, EngineGuest.IDENTITY_NAME).readText().trim()
+                                        }.getOrDefault("")
+                                        val identity = guest.ifBlank { current.currentIdentityJson() }
+                                        data = JSONObject().put("identity", identity)
+                                    }
+                                    EngineProtocol.ACTION_SET_IDENTITY -> {
+                                        val identity = payload.optString("identity", "")
+                                        val file = File(baseDir, EngineGuest.IDENTITY_NAME)
+                                        val part = File(baseDir, EngineGuest.IDENTITY_NAME + ".part")
+                                        part.writeText(identity)
+                                        if (!part.renameTo(file)) {
+                                            file.writeText(identity)
+                                            part.delete()
+                                        }
+                                        data = JSONObject().put("ok", true)
+                                    }
+                                    EngineProtocol.ACTION_RUNTIME_STATUS -> {
+                                        data = runCatching {
+                                            JSONObject(File(baseDir, EngineGuest.STATUS_NAME).readText())
+                                        }.getOrNull() ?: JSONObject()
                                     }
                                     else -> error("unknown_action")
                                 }

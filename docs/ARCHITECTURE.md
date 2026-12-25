@@ -8,9 +8,9 @@
 ```text
 模块 App 进程 (com.yifeplayte.weboard)
 ├── MainActivity / Compose + Miuix 设置页
-├── EngineImport + PrivilegedFs（root 导入/清理/guest 文件）
-├── RootShell（libsu 封装、超时/错误码、root 探测）
-├── IdentitySync / DeviceGroupSync / EngineBridge
+├── EngineImport + EnginePayloadProvider（本地导入与只读 ContentProvider，无需 root）
+├── HostRestart + RootShell（仅重启 Gboard 使用 root；无 root Toast 提示）
+├── IdentitySync / DeviceGroupSync / EngineBridge（广播桥读取 guest 身份/运行状态）
 ├── WeChatPairing API + WeChatCodec / WeChatTransport / WeChatIdentity / WeChatIdentityManager
 └── 无 Service/常驻线程；关闭界面后不保留后台组件
 
@@ -45,9 +45,10 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 ```
 
 模块 APK 不包含微信 APK、引擎 `.so`、词库或反编译代码。用户在设置页导入官方
-4.0.2 APK 后，`EngineImport` 校验 SHA-256，通过 `RootShell`/`PrivilegedFs` 推送到
-Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在进程内解压、
-修补并加载引擎。root 不可用时导入/清除快速失败并显示本地化原因。
+4.0.2 APK 后，`EngineImport` 校验 SHA-256 并保存到模块私有目录；Gboard 进程启动时
+`WeTypeKernel` 通过只读 `EnginePayloadProvider` 拉取 meta/APK 到私有目录
+`app_wetype_engine_guest/` 并在进程内解压、修补和加载引擎。仅重启 Gboard 使用 root，
+无 root 时 `HostRestart` 弹 Toast 提示。
 
 ### WeTypeKernel 解耦边界（已完成）
 
@@ -78,14 +79,17 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
 ### 引擎导入与启动
 
 1. `EnginePage` 选择官方 APK → `EngineImport.importFromUri` 计算 SHA-256，校验
-   `EngineSpecs` 白名单，复制到模块私有目录，通过 `PrivilegedFs`/`RootShell` 推送到
-   Gboard guest 目录并重启 Gboard。
-2. Gboard 启动时 `WeTypeKernel.setup` 检查导入标记，再用 `DexKitCache` 结构化解析
-   目标类/字段/Hook 签名；解析失败写入 `runtime-status.json` 并释放内核，个别 Hook
-   失败记录到 `hookFailures` 后继续运行。`EngineDaemon` 在进程内解压 APK、调用
-   `EnginePatcher` 修补库并加载 `NativeEngine`。
+   `EngineSpecs` 白名单并保存到模块私有目录；随后尝试通过 `HostRestart`（root）重启
+   Gboard，无 root 时 Toast 提示。
+2. Gboard 启动时 `WeTypeKernel.setup` 检查导入标记并从 `EnginePayloadProvider` 同步
+   meta，再用 `DexKitCache` 结构化解析目标类/字段/Hook 签名；解析失败写入
+   `runtime-status.json` 并释放内核，个别 Hook 失败记录到 `hookFailures` 后继续运行。
+   `EngineDaemon` 按需从 Provider 拉取 APK、在进程内解压并调用 `EnginePatcher`
+   修补库后加载 `NativeEngine`。清除操作通过广播让 Gboard 自行清理 guest 数据，
+   无需 root。
 3. `RuntimeDiagnostics` 统一原子写入 `runtime-status.json`
-   （`hookFailures`/`engineReady`/`lastError`/`issues`）；首页状态卡与「自动学习」页
+   （`hookFailures`/`engineReady`/`lastError`/`issues`）；模块 UI 通过
+   `EngineBridge` 广播向 Gboard 读取运行状态/身份并写回身份，首页状态卡与「自动学习」页
    展示降级/错误/问题列表，恢复后清除对应问题。
 
 ### 跨设备同步
@@ -130,4 +134,4 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
 - Gboard hook 不按 `versionName` 硬禁用；18.8.4 为已验证基线，其他版本通过
   DexKit 结构化解析尝试适配，解析/Hook 失败在模块首页与「自动学习」页可见。
 - 引擎补丁仅支持官方 4.0.2 APK 的固定偏移；新版本需重新分析并更新 `EngineSpecs`。
-- 导入/清除/读取 guest 状态仍依赖 root（libsu）；无 root 时功能禁用并提示原因。
+- 只有重启 Gboard 依赖 root（libsu）；无 root 时 Toast 提示，导入/清除/身份与状态同步无需 root。

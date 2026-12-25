@@ -1,13 +1,34 @@
 package com.yifeplayte.weboard.utils
 
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.widget.Toast
+import com.yifeplayte.weboard.R
 
-/** Restarts hooked host packages so their hooks reload. */
+/** Restarts hooked host packages so their hooks reload. Only this uses root. */
 object HostRestart {
     const val GBOARD_PACKAGE = HostApp.PACKAGE
+    private val mainHandler = Handler(Looper.getMainLooper())
 
-    fun restart(packageName: String): Boolean {
+    private fun showRootToast(context: Context) {
+        val appContext = context.applicationContext
+        mainHandler.post {
+            Toast.makeText(appContext, R.string.root_required_restart, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun restart(context: Context, packageName: String): Boolean {
+        if (!RootShell.isRootAvailable(force = true)) {
+            showRootToast(context)
+            return false
+        }
         val result = RootShell.exec("killall $packageName", timeoutSeconds = 10L)
+        if (result.rootUnavailable) {
+            showRootToast(context)
+            return false
+        }
         Log.i(
             "WeBoard",
             "restart $packageName ok=${result.isSuccess} out=${result.out.joinToString("|")} " +
@@ -16,5 +37,5 @@ object HostRestart {
         return result.isSuccess
     }
 
-    fun restartGboard(): Boolean = restart(HostApp.PACKAGE)
+    fun restartGboard(context: Context): Boolean = restart(context, HostApp.PACKAGE)
 }

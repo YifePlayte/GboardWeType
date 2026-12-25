@@ -78,7 +78,7 @@ fun HomePage(
 
     LaunchedEffect(serviceReady, engineImported) {
         runtimeStatus = if (serviceReady && engineImported) {
-            withContext(Dispatchers.IO) { EngineImport.readRuntimeStatus() }
+            withContext(Dispatchers.IO) { EngineImport.readRuntimeStatus(context) }
         } else {
             null
         }

@@ -16,7 +16,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import com.yifeplayte.weboard.activity.ui.rememberServiceReady
 import com.yifeplayte.weboard.engine.EngineImport
-import com.yifeplayte.weboard.engine.GuestPayloadResult
 import com.yifeplayte.weboard.engine.RuntimeIssue
 import com.yifeplayte.weboard.utils.IdentitySync
 import kotlinx.coroutines.Dispatchers
@@ -74,21 +73,12 @@ fun Main() {
             }
             startupIssues = withContext(Dispatchers.IO) {
                 val issues = ArrayList<RuntimeIssue>()
-                runCatching { IdentitySync.sync() }.onFailure {
+                runCatching { IdentitySync.sync(context) }.onFailure {
                     issues.add(RuntimeIssue("identity", it.message ?: it.javaClass.simpleName))
                 }
                 IdentitySync.lastError.takeIf { it.isNotBlank() }?.let { message ->
                     if (issues.none { it.source == "identity" && it.message == message }) {
                         issues.add(RuntimeIssue("identity", message))
-                    }
-                }
-                if (engineImported.value) {
-                    val result = runCatching { EngineImport.ensureGuestPayload(context) }
-                        .getOrElse {
-                            GuestPayloadResult.Failed(it.message ?: it.javaClass.simpleName)
-                        }
-                    if (result is GuestPayloadResult.Failed) {
-                        issues.add(RuntimeIssue("import", result.message))
                     }
                 }
                 issues.toList()

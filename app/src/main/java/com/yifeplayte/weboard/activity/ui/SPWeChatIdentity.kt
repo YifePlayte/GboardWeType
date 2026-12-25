@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.yifeplayte.weboard.R
 import com.yifeplayte.weboard.activity.pages.CloudPage
@@ -24,6 +25,7 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
  */
 @Composable
 fun SPWeChatIdentity(engineImported: Boolean = true) {
+    val context = LocalContext.current
     val serviceReady = LocalServiceReady.current
     val navigateCloud = LocalCloudNavigate.current
     var paired by remember { mutableStateOf(false) }
@@ -32,7 +34,7 @@ fun SPWeChatIdentity(engineImported: Boolean = true) {
     LaunchedEffect(serviceReady) {
         if (!serviceReady) return@LaunchedEffect
         val raw = withContext(Dispatchers.IO) {
-            runCatching { IdentitySync.sync() }.getOrElse {
+            runCatching { IdentitySync.sync(context) }.getOrElse {
                 mSP?.getString("wechat_identity", "").orEmpty()
             }
         }

@@ -76,14 +76,11 @@
     <string name="engine_required_hash">SHA-256：%1$s</string>
     <string name="engine_restart_tip">导入或替换后需重启 Gboard 生效</string>
     <string name="engine_import_success">导入成功：%1$s</string>
-    <string name="root_required">需要 root 权限才能读写 Gboard 数据目录</string>
+    <string name="root_required_restart">需要 root 权限才能重启 Gboard</string>
     <string name="engine_clear_failed">清理 Gboard 引擎数据失败：%1$s</string>
-    <string name="engine_guest_local_missing">本地导入信息缺失，请重新导入官方 APK</string>
-    <string name="engine_guest_hash_mismatch">本地导入 APK 哈希不匹配，请重新导入官方 APK</string>
     <string name="engine_import_failed">导入失败：%1$s</string>
     <string name="engine_import_unreadable">无法读取所选文件</string>
     <string name="engine_import_unsupported">不是受支持的微信输入法 APK</string>
-    <string name="engine_import_write_failed">无法写入 Gboard 引擎目录：%1$s</string>
     <string name="engine_clearing">正在清除…</string>
     <string name="engine_importing">正在校验并复制 APK…</string>
     <string name="aux_input_title">辅助输入</string>

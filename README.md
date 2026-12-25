@@ -98,8 +98,8 @@ https://nightly.link/YifePlayte/WeBoard/workflows/ci/main/app-release.zip
 ## 使用
 
 1. 安装 APK，在 LSPosed 中启用模块，作用域勾选 `com.google.android.inputmethod.latin`。
-2. 打开模块设置页，在「微信输入法引擎」导入官方微信输入法 4.0.2 APK（SHA-256 校验通过后重启 Gboard）。
-3. 首次输入时 Gboard 在私有目录 `app_wetype_engine_guest/` 解压并加载引擎；之后正常使用 Gboard 26 键/9 键中文输入。
+2. 打开模块设置页，在「微信输入法引擎」导入官方微信输入法 4.0.2 APK（SHA-256 校验后，若授予 root 会自动重启 Gboard）。
+3. 首次输入时 Gboard 从模块只读 Provider 拉取导入信息并在私有目录 `app_wetype_engine_guest/` 解压加载引擎；之后正常使用 Gboard 26 键/9 键中文输入。
 4. 需要跨设备同步时，在「设备关联」中用六位匹配码关联另一台设备；在「跨设备同步」中控制复制粘贴/个人词库/常用语开关。
 5. 模块设置页只用于配置，关闭后不需要保持后台。
 
@@ -108,7 +108,7 @@ https://nightly.link/YifePlayte/WeBoard/workflows/ci/main/app-release.zip
 - 引擎运行在 Gboard 进程内，内存与稳定性风险由 Gboard 进程承担。
 - Gboard hook 通过 DexKit 结构化解析适配，不按版本号硬禁用；18.8.4 为已验证基线，其他版本的部分 Hook 失败会在模块首页/「自动学习」页显示（并弹出初始化异常 Toast）。
 - 引擎库补丁依赖官方 4.0.2 APK 的固定版本（SHA-256 校验），其他版本需补充 `EngineSpecs` 与补丁偏移。
-- 仅支持 `arm64-v8a`；导入/清除/重启依赖 root（libsu）。
+- 仅支持 `arm64-v8a`；仅重启 Gboard 使用 root（无 root 时 Toast 提示），导入/清除/身份与状态同步无需 root。
 - 引擎与词库归腾讯所有，仓库不包含、不再分发；使用需遵守腾讯条款。
 
 ## 上游与许可

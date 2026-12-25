@@ -27,6 +27,8 @@ class EngineDaemon(
     private val identityJson: String = "",
     /** Forward engine stdout/stderr to logcat instead of discarding it. */
     private val logEnabled: Boolean = false,
+    /** Pulls the imported APK from the module app when payload needs rebuilding. */
+    private val prepareImportedApk: (() -> Unit)? = null,
 ): PinyinEngine {
     private val assetsDir = File(baseDir, "assets")
     private val dictDir = File(assetsDir, "config/beta")
@@ -863,6 +865,11 @@ class EngineDaemon(
             return
         }
         val apk = File(baseDir, EngineGuest.APK_NAME)
+        val pullApk = prepareImportedApk
+        if (pullApk != null) {
+            runCatching { pullApk() }
+                .onFailure { EngineLog.w("WeType engine APK pull failed", it) }
+        }
         check(apk.isFile) {
             "imported engine apk missing; open the module app once to refresh the payload"
         }
