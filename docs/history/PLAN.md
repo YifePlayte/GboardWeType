@@ -3,7 +3,7 @@
 > 历史记录：本文保留开发过程、逆向结论与真机验证记录，部分版本/接口结论已过时；
 > 当前架构与数据流见 `docs/ARCHITECTURE.md`，以代码和该文档为准。
 
-# Weboard 计划与验证记录
+# WeBoard 计划与验证记录
 
 ## 架构
 
@@ -290,7 +290,7 @@
 ### 性能（设备A，26 键，实测）
 
 - 单键引擎往返 `feed`：首键约 100ms（会话初始化），稳定 25–70ms；
-  候选构建 + 推送 < 0.1ms。`feed` 现在在独立单线程 `WeboardFeed`
+  候选构建 + 推送 < 0.1ms。`feed` 现在在独立单线程 `WeBoardFeed`
   执行，主线程不再等待引擎；UI 更新用 generation 校验丢弃过期批次。
   空格/标点/候选点击的提交排在同一队列之后：主线程块只做编辑器
   `commitText`/组合串和状态清理（实测 4–13ms），随后 `select` + 联想在
@@ -1106,7 +1106,7 @@ python3 scripts/prepare_engine.py --engine-version 4.0.2 /path/to/apk
 ## 修复云端候选合并栈溢出崩溃（2026-12-21）
 
 - **现象**：测试机型（Android 17）上 Gboard 进程在输入长拼音触发云端候选合并时
-  反复崩溃；tombstone 线程 `WeboardClo`，`Cause: stack pointer is not in a rw map;
+  反复崩溃；tombstone 线程 `WeBoardClo`，`Cause: stack pointer is not in a rw map;
   likely due to stack overflow`，崩溃点位于 `daemon_append_cloud_input` 的 `seen[]` 写入与
   `pthread_mutex_lock` 调用。
 - **原因**：`daemon_append_cloud_input` / `daemon_append_cloud_cands` 在栈上分配
@@ -1171,7 +1171,7 @@ python3 scripts/prepare_engine.py --engine-version 4.0.2 /path/to/apk
   改为 logcat 输出并增加设置开关。
 - **实现**：
   - `NativeEngine.start` 新增 `enableLog` 参数；`jni_bridge.c` 不再创建 `bridge.log`。
-  - 开启时通过 `pipe` + 读取线程逐行转发到 logcat（tag `WeboardEngine`，级别 DEBUG）；
+  - 开启时通过 `pipe` + 读取线程逐行转发到 logcat（tag `WeBoardEngine`，级别 DEBUG）；
     关闭时 stdout/stderr 重定向到 `/dev/null`，无日志开销。
   - 管道写端设为 `O_NONBLOCK`，日志读线程跟不上时丢弃溢出日志，不能反压阻塞引擎线程
     （否则输入命令会 `took 2500ms` 超时）。
@@ -1179,7 +1179,7 @@ python3 scripts/prepare_engine.py --engine-version 4.0.2 /path/to/apk
     `WeTypeKernel` 创建 `EngineDaemon` 时读取该开关。
 - **验证（设备A，APK `20261221231652`）**：默认关闭时 logcat 仅 `engine log: off`，旧
   `bridge.log` 时间/大小不变；打开开关并重启 Gboard 后，logcat 出现
-  `WeboardEngine` 日志（输入 `tanji` 后共 337 行），`bridge.log` 仍未更新。
+  `WeBoardEngine` 日志（输入 `tanji` 后共 337 行），`bridge.log` 仍未更新。
 
 
 ## 拼写 Plus / 辅助输入设置页（2026-12-22）

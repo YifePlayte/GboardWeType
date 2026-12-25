@@ -63,7 +63,7 @@ object WeTypeKernel : BaseHook() {
     private val editorHost = WeTypeEditorHost { imeService }
     private val candidateHost = WeTypeCandidateHost { refs }
     private val executor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "WeboardCloud").apply { isDaemon = true }
+        Thread(runnable, "WeBoardCloud").apply { isDaemon = true }
     }
 
     @Volatile

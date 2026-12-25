@@ -20,7 +20,7 @@ data class RuntimeIssue(
  * logcat. Writers in the Gboard process are serialized; writes are atomic.
  */
 object RuntimeDiagnostics {
-    private const val TAG = "Weboard"
+    private const val TAG = "WeBoard"
     private const val MAX_ISSUES = 8
     private const val MAX_MESSAGE_CHARS = 240
 

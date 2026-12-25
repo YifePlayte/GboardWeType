@@ -14,7 +14,7 @@ import java.util.concurrent.TimeoutException
  * is unavailable.
  */
 object RootShell {
-    private const val TAG = "Weboard"
+    private const val TAG = "WeBoard"
     const val DEFAULT_TIMEOUT_SECONDS = 30L
     const val ROOT_UNAVAILABLE_CODE = -2
     private const val PROBE_TIMEOUT_SECONDS = 8L

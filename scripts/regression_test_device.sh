@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TEST-ONLY device regression guardrail for Weboard.
+# TEST-ONLY device regression guardrail for WeBoard.
 # Exercises: install -> module UI smoke -> official APK import -> Gboard engine start
 # -> clear import cleanup -> restore original IME. Targets a disposable device only.
 # Keyboard coordinates/resolution checks below target the reference 1200x2608 test profile.
@@ -28,7 +28,7 @@ trap 'rm -f "$UI_XML"' EXIT
 if [[ ${1:-} != "--no-build" ]]; then
   ./gradlew :app:assembleRelease -q
 fi
-MODULE_APK=$(ls -t app/build/outputs/apk/release/Weboard-*.apk 2>/dev/null | head -1 || true)
+MODULE_APK=$(ls -t app/build/outputs/apk/release/WeBoard-*.apk 2>/dev/null | head -1 || true)
 [[ -n "$MODULE_APK" ]] || { echo "missing release APK"; exit 1; }
 
 adb_cmd wait-for-device
@@ -90,7 +90,7 @@ wait_text() {
 wait_log() {
   local needle=$1 timeout_s=${2:-10} i
   for ((i = 0; i < timeout_s * 2; i++)); do
-    adb_cmd logcat -d -s Weboard:* > "$UI_XML" 2>/dev/null || true
+    adb_cmd logcat -d -s WeBoard:* > "$UI_XML" 2>/dev/null || true
     if grep -Fq "$needle" "$UI_XML"; then return 0; fi
     sleep 0.5
   done
@@ -98,7 +98,7 @@ wait_log() {
 }
 
 committed_from_log() {
-  adb_cmd logcat -d -s Weboard:* > "$UI_XML" 2>/dev/null || true
+  adb_cmd logcat -d -s WeBoard:* > "$UI_XML" 2>/dev/null || true
   python3 - "$UI_XML" <<'PY'
 import re, sys
 text = open(sys.argv[1], encoding='utf-8', errors='replace').read()
@@ -186,7 +186,7 @@ echo "== UI smoke: open module settings"
 adb_cmd shell "am force-stop $PKG; am force-stop com.android.documentsui; am force-stop com.google.android.documentsui; am start -n $PKG/.activity.MainActivity" >/dev/null
 sleep 3
 ui_dump
-ui_has "Weboard" || { echo "FAIL: module home not visible"; exit 1; }
+ui_has "WeBoard" || { echo "FAIL: module home not visible"; exit 1; }
 ui_tap_text "微信输入法引擎" || { echo "FAIL: cannot open engine page"; exit 1; }
 sleep 2
 ui_dump
@@ -212,7 +212,7 @@ adb_cmd shell "ime set $GBOARD/com.android.inputmethod.latin.LatinIME"
 adb_cmd shell "su -c 'killall $GBOARD 2>/dev/null'" || true
 adb_cmd shell "am start -n $PKG/.activity.MainActivity" >/dev/null || true
 sleep 12
-adb_cmd logcat -d -s Weboard:* > "$UI_XML"
+adb_cmd logcat -d -s WeBoard:* > "$UI_XML"
 grep -Fq "WeType engine ready" "$UI_XML" || { echo "FAIL: engine ready log missing"; cat "$UI_XML"; exit 1; }
 grep -Fq "WeType kernel ready" "$UI_XML" || { echo "FAIL: kernel ready log missing"; cat "$UI_XML"; exit 1; }
 STATUS=$(adb_cmd shell "su -c 'cat $GUEST/runtime-status.json'" 2>/dev/null | tr -d '\r' || true)
@@ -235,7 +235,7 @@ sleep 2
 # First candidate in the Gboard 9-key strip at 1200x2608 (grid from screenshot).
 adb_cmd shell input tap 85 1758 >/dev/null
 sleep 2
-adb_cmd logcat -d -s Weboard:* > "$UI_XML" || true
+adb_cmd logcat -d -s WeBoard:* > "$UI_XML" || true
 COMMITTED=$(python3 - "$UI_XML" <<'PY'
 import re, sys
 text = open(sys.argv[1], encoding='utf-8', errors='replace').read()
@@ -263,20 +263,20 @@ for point in "855 2320" "910 1960" "740 2140" "140 2140" "1030 1960"; do
   adb_cmd shell input tap $point >/dev/null
   sleep 0.2
 done
-wait_log "input=nihao" 10 || { echo "FAIL: 26-key nihao not delivered to WeType"; adb_cmd logcat -d -s Weboard:* | tail -40; exit 1; }
+wait_log "input=nihao" 10 || { echo "FAIL: 26-key nihao not delivered to WeType"; adb_cmd logcat -d -s WeBoard:* | tail -40; exit 1; }
 
 adb_cmd logcat -c
 adb_cmd shell input tap 1100 2320 >/dev/null
-wait_log "input=niha" 10 || { echo "FAIL: 26-key composition backspace did not reach niha"; adb_cmd logcat -d -s Weboard:* | tail -40; exit 1; }
+wait_log "input=niha" 10 || { echo "FAIL: 26-key composition backspace did not reach niha"; adb_cmd logcat -d -s WeBoard:* | tail -40; exit 1; }
 adb_cmd logcat -c
 adb_cmd shell input tap 1030 1960 >/dev/null
-wait_log "input=nihao" 10 || { echo "FAIL: 26-key retype did not restore nihao"; adb_cmd logcat -d -s Weboard:* | tail -40; exit 1; }
+wait_log "input=nihao" 10 || { echo "FAIL: 26-key retype did not restore nihao"; adb_cmd logcat -d -s WeBoard:* | tail -40; exit 1; }
 sleep 1
 
 adb_cmd logcat -c
 adb_cmd shell input tap 650 2490 >/dev/null
-wait_log "WeType shell committed" 10 || { echo "FAIL: 26-key space commit missing"; adb_cmd logcat -d -s Weboard:* | tail -40; exit 1; }
-wait_log "WeType association shown" 10 || { echo "FAIL: association strip not shown after space commit"; adb_cmd logcat -d -s Weboard:* | tail -40; exit 1; }
+wait_log "WeType shell committed" 10 || { echo "FAIL: 26-key space commit missing"; adb_cmd logcat -d -s WeBoard:* | tail -40; exit 1; }
+wait_log "WeType association shown" 10 || { echo "FAIL: association strip not shown after space commit"; adb_cmd logcat -d -s WeBoard:* | tail -40; exit 1; }
 SPACE_COMMITTED=$(committed_from_log)
 [[ -n "$SPACE_COMMITTED" ]] || { echo "FAIL: cannot parse 26-key committed text"; exit 1; }
 AFTER_SPACE=$(read_input_text) || { echo "FAIL: cannot read input text after space commit"; exit 1; }
@@ -284,7 +284,7 @@ AFTER_SPACE=$(read_input_text) || { echo "FAIL: cannot read input text after spa
 
 adb_cmd logcat -c
 adb_cmd shell input tap 1100 2320 >/dev/null
-wait_log "WeType associations hidden" 10 || { echo "FAIL: first delete did not hide association strip"; adb_cmd logcat -d -s Weboard:* | tail -40; exit 1; }
+wait_log "WeType associations hidden" 10 || { echo "FAIL: first delete did not hide association strip"; adb_cmd logcat -d -s WeBoard:* | tail -40; exit 1; }
 AFTER_HIDE=$(read_input_text) || { echo "FAIL: cannot read input text after delete hides association"; exit 1; }
 [[ "$AFTER_HIDE" == "$AFTER_SPACE" ]] || { echo "FAIL: delete hiding association changed text: $AFTER_SPACE -> $AFTER_HIDE"; exit 1; }
 adb_cmd logcat -c
@@ -295,12 +295,12 @@ AFTER_DELETE=$(read_input_text) || { echo "FAIL: cannot read input text after de
 
 adb_cmd logcat -c
 adb_cmd shell input tap 855 2320 >/dev/null
-wait_log "input=n" 10 || { echo "FAIL: 26-key single letter not delivered"; adb_cmd logcat -d -s Weboard:* | tail -40; exit 1; }
+wait_log "input=n" 10 || { echo "FAIL: 26-key single letter not delivered"; adb_cmd logcat -d -s WeBoard:* | tail -40; exit 1; }
 sleep 1
 BEFORE_PUNCT=$(read_input_text) || { echo "FAIL: cannot read input text before punctuation"; exit 1; }
 adb_cmd logcat -c
 adb_cmd shell input tap 245 2490 >/dev/null
-wait_log "WeType shell committed" 10 || { echo "FAIL: punctuation commit missing"; adb_cmd logcat -d -s Weboard:* | tail -40; exit 1; }
+wait_log "WeType shell committed" 10 || { echo "FAIL: punctuation commit missing"; adb_cmd logcat -d -s WeBoard:* | tail -40; exit 1; }
 AFTER_PUNCT=$(read_input_text) || { echo "FAIL: cannot read input text after punctuation"; exit 1; }
 [[ "$AFTER_PUNCT" == "$BEFORE_PUNCT"* ]] || { echo "FAIL: punctuation changed prior text: $BEFORE_PUNCT -> $AFTER_PUNCT"; exit 1; }
 [[ "$AFTER_PUNCT" == *"，" ]] || { echo "FAIL: punctuation not appended: $AFTER_PUNCT"; exit 1; }

@@ -28,7 +28,7 @@ import kotlin.concurrent.Volatile
  * whether sync is active; local text changes upload via 4814/36.
  */
 object ClipboardSync {
-    private const val TAG = "Weboard"
+    private const val TAG = "WeBoard"
     private const val PREF_NAME = "weboard_clipboard"
     private const val KEY_GROUP_ID = "group_id"
     private const val KEY_VERSION = "version"
@@ -110,10 +110,10 @@ object ClipboardSync {
 
     private fun ensureExecutorsLocked() {
         if (executor == null || executor!!.isShutdown) {
-            executor = createExecutor("WeboardClipboard")
+            executor = createExecutor("WeBoardClipboard")
         }
         if (mediaExecutor == null || mediaExecutor!!.isShutdown) {
-            mediaExecutor = createExecutor("WeboardClipboardMedia")
+            mediaExecutor = createExecutor("WeBoardClipboardMedia")
         }
     }
 
@@ -215,7 +215,7 @@ object ClipboardSync {
         if (oldImageUri.isNotBlank()) {
             ClipboardImageStore.delete(context, Uri.parse(oldImageUri))
         }
-        Thread({ ClipboardImageStore.cleanup(context, keep = null) }, "WeboardClipboardCleanup")
+        Thread({ ClipboardImageStore.cleanup(context, keep = null) }, "WeBoardClipboardCleanup")
             .apply { isDaemon = true }
             .start()
     }

@@ -1,4 +1,4 @@
-# Weboard 剩余技术债计划
+# WeBoard 剩余技术债计划
 
 > CI 工作流见 `.github/workflows/ci.yml`（上传签名 APK 与测试报告）。
 > 文中设备A为可修改测试设备，设备B为仅安装更新/只读设备。
@@ -96,7 +96,7 @@
 
 - [x] **分支策略**：已删除旧 `master`（`5a803b9`）并将 `clean` 重命名为 `master`；后续统一改名为 `main`，仓库仅保留单一 `main` 分支。
 - [x] **CI 启用**：`.github/workflows/ci.yml` 已启用（push `main` / PR / `workflow_dispatch`），四个签名 secrets 已配置；运行单测、native 测试、lint、release 构建、`apksigner verify`，并上传 `app-release` APK 与 `test-reports`。
-- [x] **正式签名 release 验证**：CI run `51761402537` 在 commit `9ffa094` 构建并上传 `Weboard-20261225.65.apk`；本地 `apksigner verify --verbose --print-certs` 验证通过（证书 DN `CN=Yife Playte`，SHA-256 `271c2cff8f0d360754a7c5273427c892c3c424ee5ceedae053c7c4f7fe5ab19d`）；产物为 GitHub Actions artifact `app-release`。
+- [x] **正式签名 release 验证**：CI run `51761402537` 在 commit `9ffa094` 构建并上传 `WeBoard-20261225.65.apk`；本地 `apksigner verify --verbose --print-certs` 验证通过（证书 DN `CN=Yife Playte`，SHA-256 `271c2cff8f0d360754a7c5273427c892c3c424ee5ceedae053c7c4f7fe5ab19d`）；产物为 GitHub Actions artifact `app-release`。
 - [x] **Git 历史脱敏**：已用 `git filter-branch` 重写全部 60 个提交，清理历史中的旧 UIN/设备码/组 ID/匹配码、本地绝对路径、真机型号、测试包名、旧测试设备编号/端口与旧脚本名；已删除 `refs/original`、过期 reflog 并 `git gc --prune=now` 清除不可达对象。复扫所有可达提交与提交消息无残留；提交 hash 已变化，当前树与重写前一致。
 
 ## 剩余项评估（当前停止继续优化的边界）

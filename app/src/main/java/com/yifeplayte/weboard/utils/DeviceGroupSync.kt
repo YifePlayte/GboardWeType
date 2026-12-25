@@ -111,7 +111,7 @@ object DeviceGroupSync {
         clear()
         scope.launch {
             runCatching { WeChatPairing.releaseMatchCode(identityJson, deviceName, code.code, bindId) }
-                .onFailure { Log.w("Weboard", "release match code failed", it) }
+                .onFailure { Log.w("WeBoard", "release match code failed", it) }
         }
     }
 
@@ -141,7 +141,7 @@ object DeviceGroupSync {
         scope.launch {
             runCatching {
                 WeChatPairing.releaseMatchCode(identityJson, deviceName, code.code, status.bindId)
-            }.onFailure { Log.w("Weboard", "release match code failed", it) }
+            }.onFailure { Log.w("WeBoard", "release match code failed", it) }
         }
     }
 
@@ -180,7 +180,7 @@ object DeviceGroupSync {
                         if (message != lastPollError) {
                             lastPollError = message
                             pollError = message
-                            Log.w("Weboard", "match code poll failed: $message", error)
+                            Log.w("WeBoard", "match code poll failed: $message", error)
                         }
                     }.onSuccess {
                         lastPollError = ""
@@ -212,7 +212,7 @@ object DeviceGroupSync {
                                 }
                             }
                             bindResult.onFailure {
-                                Log.w("Weboard", "match code auto-confirm failed", it)
+                                Log.w("WeBoard", "match code auto-confirm failed", it)
                             }
                             if (bindResult.isSuccess) {
                                 clear()

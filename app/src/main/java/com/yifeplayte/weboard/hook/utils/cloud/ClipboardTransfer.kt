@@ -10,7 +10,7 @@ import java.util.concurrent.CancellationException
  * independent of ClipboardSync state, MediaStore persistence and UI apply.
  */
 internal object ClipboardTransfer {
-    private const val TAG = "Weboard"
+    private const val TAG = "WeBoard"
     private const val MEDIA_RETRY_ATTEMPTS = 2
     private const val MEDIA_RETRY_DELAY_MS = 500L
 

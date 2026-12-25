@@ -107,7 +107,7 @@ object EngineImport {
     private fun pushToGboardGuest(context: Context, apkPart: File, metaJson: String) {
         val result = PrivilegedFs.pushEngineImport(apkPart, metaJson, timeoutSeconds = 120L)
         Log.i(
-            "Weboard",
+            "WeBoard",
             "engine push ok=${result.isSuccess} out=${result.out.joinToString("|")} " +
                 "err=${result.err.joinToString("|")}",
         )
@@ -142,7 +142,7 @@ object EngineImport {
         }
         if (!cleanup.isSuccess) {
             val reason = cleanup.errorSummary()
-            Log.w("Weboard", "guest cleanup failed: $reason")
+            Log.w("WeBoard", "guest cleanup failed: $reason")
             error(reason)
         }
     }
@@ -183,7 +183,7 @@ object EngineImport {
         }
         val actualSha = runCatching { sha256Of(apk) }.getOrNull()
         if (!actualSha.equals(meta.sha256, ignoreCase = true)) {
-            Log.w("Weboard", "imported engine APK hash mismatch; re-import required")
+            Log.w("WeBoard", "imported engine APK hash mismatch; re-import required")
             return GuestPayloadResult.Failed(context.getString(R.string.engine_guest_hash_mismatch))
         }
         return runCatching {
@@ -192,7 +192,7 @@ object EngineImport {
             HostRestart.restartGboard()
             GuestPayloadResult.Refreshed
         }.getOrElse { error ->
-            Log.w("Weboard", "guest payload refresh failed", error)
+            Log.w("WeBoard", "guest payload refresh failed", error)
             GuestPayloadResult.Failed(
                 error.message?.takeIf { it.isNotBlank() }
                     ?: context.getString(R.string.engine_import_write_failed, error.javaClass.simpleName)
@@ -238,7 +238,7 @@ object EngineImport {
         val result = PrivilegedFs.writeGuestText(EngineGuest.IDENTITY_NAME, json)
         if (!result.isSuccess) {
             val message = result.errorSummary()
-            Log.w("Weboard", "identity write failed: $message")
+            Log.w("WeBoard", "identity write failed: $message")
             return Result.failure(java.io.IOException(message))
         }
         return Result.success(Unit)

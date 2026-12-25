@@ -18,7 +18,7 @@ import java.util.concurrent.RejectedExecutionException
  * reports the result back through `onClientCosAPI`'s completion callback.
  */
 object WeTypeCos {
-    private const val TAG = "Weboard"
+    private const val TAG = "WeBoard"
     private const val CONNECT_TIMEOUT = 15_000
     private const val READ_TIMEOUT = 60_000
     private const val ISSUE_THROTTLE_MS = 30_000L
@@ -32,7 +32,7 @@ object WeTypeCos {
 
     private fun createExecutor(): ExecutorService =
         Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "WeboardCos").apply { isDaemon = true }
+            Thread(runnable, "WeBoardCos").apply { isDaemon = true }
         }
 
     @Synchronized

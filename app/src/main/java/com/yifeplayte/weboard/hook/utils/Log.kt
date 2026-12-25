@@ -12,7 +12,7 @@ import io.github.lingqiqi5211.ezhooktool.xposed.EzXposed
  * mirroring every log to LSPosed writes a large amount of disk I/O.
  */
 object Log : EzLogger {
-    private const val TAG = "Weboard"
+    private const val TAG = "WeBoard"
     private val base get() = runCatching { EzXposed.base }.getOrNull()
 
     var androidLogLevel: Int = AndroidLog.VERBOSE

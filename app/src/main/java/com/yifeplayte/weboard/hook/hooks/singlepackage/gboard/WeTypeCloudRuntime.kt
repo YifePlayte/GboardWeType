@@ -46,7 +46,7 @@ class WeTypeCloudRuntime(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pushExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "WeboardPush").apply { isDaemon = true }
+        Thread(runnable, "WeBoardPush").apply { isDaemon = true }
     }
     private val pushRefreshPending = AtomicBoolean(false)
 

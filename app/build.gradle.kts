@@ -118,7 +118,7 @@ android {
 androidComponents {
     onVariants { variant ->
         variant.outputs.forEach { output ->
-            output.outputFileName.set("Weboard-${output.versionName.get()}.apk")
+            output.outputFileName.set("WeBoard-${output.versionName.get()}.apk")
         }
     }
 }

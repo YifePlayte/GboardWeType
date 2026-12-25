@@ -1,4 +1,4 @@
-# Weboard
+# WeBoard
 
 用微信输入法（WeType）4.0.2 的拼音引擎接管 Gboard 中文候选的 LSPosed 模块。
 
@@ -46,7 +46,7 @@ scripts/regression_test_device.sh  测试设备核心回归（导入/启动/清�
 
 ```bash
 ./gradlew :app:testDebugUnitTest :app:testNative :app:lintDebug :app:assembleRelease
-# 输出: app/build/outputs/apk/release/Weboard-<提交日期>.<提交数>.apk
+# 输出: app/build/outputs/apk/release/WeBoard-<提交日期>.<提交数>.apk
 ```
 `versionCode = 30000000 + git 提交数`（保持高于旧时间戳方案且可复现）；依赖版本在
 `gradle/libs.versions.toml`，并带 `app/gradle.lockfile` 与
@@ -77,7 +77,7 @@ SIGNING_KEY_ALIAS=your-alias \
 SIGNING_KEY_PASSWORD=**** \
 ./gradlew :app:assembleRelease
 
-apksigner verify --print-certs app/build/outputs/apk/release/Weboard-*.apk
+apksigner verify --print-certs app/build/outputs/apk/release/WeBoard-*.apk
 ```
 
 ### CI 产物
@@ -86,13 +86,13 @@ apksigner verify --print-certs app/build/outputs/apk/release/Weboard-*.apk
 
 | Artifact | 内容 |
 | --- | --- |
-| `app-release` | `Weboard-<version>.apk`（正式签名 APK） |
+| `app-release` | `WeBoard-<version>.apk`（正式签名 APK） |
 | `test-reports` | 单元测试报告目录 |
 
 免登录下载最新构建（[nightly.link](https://nightly.link) 只支持 `*.zip` 下载）：
 
 ```text
-https://nightly.link/YifePlayte/Weboard/workflows/ci/main/app-release.zip
+https://nightly.link/YifePlayte/WeBoard/workflows/ci/main/app-release.zip
 ```
 
 ## 使用

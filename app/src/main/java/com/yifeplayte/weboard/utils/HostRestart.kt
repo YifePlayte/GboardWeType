@@ -9,7 +9,7 @@ object HostRestart {
     fun restart(packageName: String): Boolean {
         val result = RootShell.exec("killall $packageName", timeoutSeconds = 10L)
         Log.i(
-            "Weboard",
+            "WeBoard",
             "restart $packageName ok=${result.isSuccess} out=${result.out.joinToString("|")} " +
                 "err=${result.err.joinToString("|")}",
         )

@@ -24,7 +24,7 @@ internal class WeTypeCompositionPipeline(
     private val onAssociation: (EngineBatch) -> Unit,
     private val onCommitted: (PendingCommit) -> Unit,
     private val feedExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "WeboardFeed").apply { isDaemon = true }
+        Thread(runnable, "WeBoardFeed").apply { isDaemon = true }
     },
 ) {
     data class PendingCommit(val word: String, val index: Int)

@@ -1041,7 +1041,7 @@ harness 的 `t9_group('2'..'9')`，删除 Kotlin `t9Letter` 的 `else -> 'a'` �
     正确上屏，后续云联想正常；
   - 所有候选（本地/云端）共用同一 `associationIndices` + `g_cid` 索引；
   - 设备A 已恢复搜狗默认输入法并清空 Test input；最终 APK 已构建为
-    `Weboard-20261216212726.apk` 并以 `install -r` 安装到 设备B。
+    `WeBoard-20261216212726.apk` 并以 `install -r` 安装到 设备B。
 
 
 ## 28. 联想条可见且无拼音时删除键先清空联想（2026-12-17）

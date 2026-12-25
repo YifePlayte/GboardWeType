@@ -116,7 +116,7 @@ fun CrossDeviceSyncPage(identityJson: String, onBack: () -> Unit) {
                                 .put("hotWordVersion", updated.hotWordVersion),
                         )
                     }.onFailure {
-                        Log.w("Weboard", "group sync broadcast failed", it)
+                        Log.w("WeBoard", "group sync broadcast failed", it)
                     }
                 }
             } else {

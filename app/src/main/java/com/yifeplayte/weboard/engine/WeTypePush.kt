@@ -28,7 +28,7 @@ import java.io.File
  * `:hld` process); this object only operates the wetap business layer.
  */
 object WeTypePush {
-    private const val TAG = "Weboard"
+    private const val TAG = "WeBoard"
     private const val INIT_TIMEOUT_MS = 5_000L
 
     @Volatile

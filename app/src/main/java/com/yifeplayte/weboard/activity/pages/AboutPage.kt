@@ -74,9 +74,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
-private const val SOURCE_URL = "https://github.com/YifePlayte/Weboard"
-private const val ISSUES_URL = "https://github.com/YifePlayte/Weboard/issues"
-private const val LICENSE_URL = "https://github.com/YifePlayte/Weboard/blob/main/LICENSE"
+private const val SOURCE_URL = "https://github.com/YifePlayte/WeBoard"
+private const val ISSUES_URL = "https://github.com/YifePlayte/WeBoard/issues"
+private const val LICENSE_URL = "https://github.com/YifePlayte/WeBoard/blob/main/LICENSE"
 private const val AUTHOR_URL = "https://github.com/YifePlayte"
 private const val MIUIX_URL = "https://github.com/compose-miuix-ui/miuix"
 private const val DEXKIT_URL = "https://github.com/LuckyPray/DexKit"

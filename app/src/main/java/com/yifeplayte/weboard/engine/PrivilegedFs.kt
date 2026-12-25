@@ -11,7 +11,7 @@ import java.io.File
  * deals with guest file names and [RootShell.Result] error codes.
  */
 object PrivilegedFs {
-    private const val TAG = "Weboard"
+    private const val TAG = "WeBoard"
 
     private fun ownerExpr(): String = "$(stat -c %u:%g '${HostApp.DATA_DIR}')"
 

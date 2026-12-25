@@ -15,7 +15,7 @@ import android.util.Log
  * successful clipboard apply, and clearing the engine removes all of them.
  */
 internal object ClipboardImageStore {
-    private const val TAG = "Weboard"
+    private const val TAG = "WeBoard"
 
     fun save(
         context: Context,
