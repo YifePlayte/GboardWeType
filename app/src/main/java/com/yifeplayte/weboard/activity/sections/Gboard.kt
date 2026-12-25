@@ -56,7 +56,6 @@ fun LazyListScope.gboard(
                 titleId = R.string.enable_engine_log,
                 summaryId = R.string.enable_engine_log_summary,
                 defaultValue = false,
-                enabled = engineImported,
             )
             SPGboardEntries(engineImported)
         }
