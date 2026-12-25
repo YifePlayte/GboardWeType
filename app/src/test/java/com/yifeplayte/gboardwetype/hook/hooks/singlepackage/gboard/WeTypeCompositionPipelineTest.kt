@@ -61,7 +61,9 @@ class WeTypeCompositionPipelineTest {
         val association = AtomicReference<EngineBatch?>()
         val committed = AtomicReference<WeTypeCompositionPipeline.PendingCommit?>()
         var generation = 1
-        val done = CountDownLatch(1)
+        val remainingDone = CountDownLatch(1)
+        val associationDone = CountDownLatch(1)
+        val committedDone = CountDownLatch(1)
 
         val pipeline = WeTypeCompositionPipeline(
             mainExecutor = Executor { it.run() },
@@ -69,15 +71,15 @@ class WeTypeCompositionPipelineTest {
             shellGeneration = { generation },
             onRemaining = {
                 remaining.set(it)
-                done.countDown()
+                remainingDone.countDown()
             },
             onAssociation = {
                 association.set(it)
-                done.countDown()
+                associationDone.countDown()
             },
             onCommitted = {
                 committed.set(it)
-                done.countDown()
+                committedDone.countDown()
             },
             feedExecutor = feed,
         )
@@ -97,7 +99,8 @@ class WeTypeCompositionPipelineTest {
             h.pipeline.postAfterFeeds {
                 h.pipeline.recordPendingCommit("你", 5, EngineInputContext(reason = 3))
             }
-            assertTrue(h.done.await(2, TimeUnit.SECONDS))
+            assertTrue(h.remainingDone.await(2, TimeUnit.SECONDS))
+            assertTrue(h.committedDone.await(2, TimeUnit.SECONDS))
             assertEquals("context:3", h.engine.events.first())
             assertEquals("select:5", h.engine.events[1])
             assertEquals(partial, h.remaining.get())
@@ -118,7 +121,8 @@ class WeTypeCompositionPipelineTest {
             h.pipeline.postAfterFeeds {
                 h.pipeline.recordPendingCommit("你", 2, EngineInputContext(reason = 0))
             }
-            assertTrue(h.done.await(2, TimeUnit.SECONDS))
+            assertTrue(h.associationDone.await(2, TimeUnit.SECONDS))
+            assertTrue(h.committedDone.await(2, TimeUnit.SECONDS))
             assertEquals(listOf("context:0", "select:2", "association"), h.engine.events)
             assertEquals(assoc, h.association.get())
         } finally {
@@ -137,7 +141,7 @@ class WeTypeCompositionPipelineTest {
             h.pipeline.postAfterFeeds {
                 h.pipeline.recordPendingCommit("", -1, EngineInputContext())
             }
-            assertTrue(h.done.await(2, TimeUnit.SECONDS))
+            assertTrue(h.committedDone.await(2, TimeUnit.SECONDS))
             assertEquals(listOf("context:0", "association"), h.engine.events)
             assertEquals(null, h.association.get())
             assertEquals("", h.committed.get()!!.word)
