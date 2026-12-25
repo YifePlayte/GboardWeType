@@ -1,5 +1,5 @@
--keep class com.yifeplayte.gboardwetype.hook.MainHook { <init>(); }
--keep class com.yifeplayte.gboardwetype.hook.hooks.** {
+-keep class com.yifeplayte.weboard.hook.MainHook { <init>(); }
+-keep class com.yifeplayte.weboard.hook.hooks.** {
     <init>();
     *;
 }
@@ -13,5 +13,5 @@
     public static final android.os.Parcelable$Creator CREATOR;
 }
 
--keep class com.yifeplayte.gboardwetype.engine.NativeEngine { *; }
+-keep class com.yifeplayte.weboard.engine.NativeEngine { *; }
 -keep class com.tencent.wetap.business.** { *; }

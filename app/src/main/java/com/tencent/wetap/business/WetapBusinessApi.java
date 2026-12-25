@@ -63,7 +63,7 @@ public final class WetapBusinessApi {
     static {
         // Libraries are extracted from the imported WeType APK into the guest
         // directory; load them by absolute path in dependency order.
-        String dir = com.yifeplayte.gboardwetype.engine.WetapLibs.INSTANCE.getDirectory();
+        String dir = com.yifeplayte.weboard.engine.WetapLibs.INSTANCE.getDirectory();
         String[] libs = {
             "c++_shared", "cryptopp", "owl", "protobuf-lite", "wcwss",
             "andromeda", "ime_net", "wetap_business", "wetap_business_jni"

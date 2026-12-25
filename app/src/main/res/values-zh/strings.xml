@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="module_status_active">已激活</string>
-    <string name="module_status_active_desc">GboardWeType 正在工作</string>
+    <string name="module_status_active_desc">Weboard 正在工作</string>
     <string name="module_status_no_engine">未导入微信输入法</string>
     <string name="module_status_no_engine_desc">请先在下方「微信输入法引擎」导入官方 APK 后使用</string>
     <string name="module_status_degraded">部分功能异常</string>
@@ -38,7 +38,7 @@
     <string name="enable_wetype_kernel">微信输入法拼音内核</string>
     <string name="enable_wetype_kernel_summary">用微信输入法引擎替换 Gboard 的中文候选，26 键和 9 键都适用。</string>
     <string name="enable_engine_log">引擎日志</string>
-    <string name="enable_engine_log_summary">将引擎日志输出到 logcat（标签 GboardWeTypeEngine）。默认关闭，重启 Gboard 后生效。</string>
+    <string name="enable_engine_log_summary">将引擎日志输出到 logcat（标签 WeboardEngine）。默认关闭，重启 Gboard 后生效。</string>
     <string name="plus_settings_title">拼写 Plus</string>
     <string name="plus_settings_summary">拼写 Plus · 高效输入</string>
     <string name="plus_master">拼写 Plus · 高效输入</string>

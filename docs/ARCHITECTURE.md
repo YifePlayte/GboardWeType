@@ -1,4 +1,4 @@
-# GboardWeType 当前架构
+# Weboard 当前架构
 
 本文描述当前代码结构；`docs/history/PLAN.md` 与 `docs/history/ENGINE_CONTRACT.md`
 是开发/逆向过程的历史归档，过期接口以本文和代码为准。
@@ -6,7 +6,7 @@
 ## 进程边界
 
 ```text
-模块 App 进程 (com.yifeplayte.gboardwetype)
+模块 App 进程 (com.yifeplayte.weboard)
 ├── MainActivity / Compose + Miuix 设置页
 ├── EngineImport + PrivilegedFs（root 导入/清理/guest 文件）
 ├── RootShell（libsu 封装、超时/错误码、root 探测）
@@ -112,7 +112,7 @@ Gboard 私有目录 `app_wetype_engine_guest/`；Gboard 进程首次启动时在
 ## 构建与验证
 
 - 仅构建 `arm64-v8a`；`versionCode = 30000000 + git 提交数`，`versionName` 为
-  `<提交日期>.<提交数>`，APK 名 `GboardWeType-<versionName>.apk`；依赖与插件版本在
+  `<提交日期>.<提交数>`，APK 名 `Weboard-<versionName>.apk`；依赖与插件版本在
   `gradle/libs.versions.toml`，带 `app/gradle.lockfile` 与
   `gradle/verification-metadata.xml`。
 - 验证命令：`./gradlew :app:testDebugUnitTest :app:testNative :app:lintDebug :app:assembleRelease`。

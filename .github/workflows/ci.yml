@@ -87,7 +87,7 @@ jobs:
       - name: Verify release APK signature
         if: ${{ github.event_name != 'pull_request' }}
         run: |
-          apk=$(ls app/build/outputs/apk/release/GboardWeType-*.apk | head -n 1)
+          apk=$(ls app/build/outputs/apk/release/Weboard-*.apk | head -n 1)
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
           apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           test -x "$apksigner"

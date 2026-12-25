@@ -11,7 +11,7 @@ Gboard 内部类名、字段名和混淆名随版本变化。本模块**不按 `
 - 解析成功但个别 Hook 未找到时，其余 Hook 继续工作；失败名称累计到 `hookFailures`。
 - 模块首页状态卡与「自动学习」页展示 `hookFailures`、`engineError` 与 `issues`；
   首页加载到初始化异常时会弹出一次 Toast 提示，详情仍以状态卡为准。
-- `logcat -s GboardWeType:*` 保留 `WeType kernel ready/degraded/released` 等诊断日志。
+- `logcat -s Weboard:*` 保留 `WeType kernel ready/degraded/released` 等诊断日志。
 
 ## 兼容矩阵
 
@@ -33,7 +33,7 @@ Gboard 内部类名、字段名和混淆名随版本变化。本模块**不按 `
 3. 在测试设备安装模块并导入官方微信输入法 APK，重启 Gboard 后检查：
    - 首页状态卡不显示降级，`runtime-status.json` 中 `hookFailures` 为空；
    - 26 键/9 键输入、候选、选词、删除、回车、滑行、联想、云候选正常；
-   - `logcat -s GboardWeType:*` 出现 `WeType kernel ready` 与 `WeType engine ready`。
+   - `logcat -s Weboard:*` 出现 `WeType kernel ready` 与 `WeType engine ready`。
 4. 若新版出现 Hook 失败或功能异常，根据模块首页/自动学习页显示的失败名称和
    logcat 更新 `DexKitCache` 定位条件/字段表，补测试或设备回归后提交发布。
 5. 不要重新引入按版本号禁用整套内核的逻辑；版本差异应由结构解析和可见的

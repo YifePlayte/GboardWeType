@@ -1043,7 +1043,7 @@ int harness_net_login(void *h, const char *device_code) {
     if (!app_ver || !*app_ver) return -1;
     obj_set(&ni, "appVer", 's', app_ver);
     obj_set(&ni, "deviceName", 's', info && *info ? info : "aarch64-linux");
-    obj_set(&ni, "deviceCode", 's', device_code && *device_code ? device_code : "gboardwetype");
+    obj_set(&ni, "deviceCode", 's', device_code && *device_code ? device_code : "weboard");
     obj_set(&ni, "channelId", 's', "");
     ((void (*)(void *, void *, void *))login)(g_env, NULL, &ni);
     void *ok = dlsym(h, "_Z18is_login_status_okP7_JNIEnvP8_jobject");

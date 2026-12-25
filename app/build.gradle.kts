@@ -22,7 +22,7 @@ android {
             minorApiLevel = 2
         }
     }
-    namespace = "com.yifeplayte.gboardwetype"
+    namespace = "com.yifeplayte.weboard"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
@@ -40,7 +40,7 @@ android {
     val reproducibleVersionCode = if (gitCommitCount > 0) 30_000_000 + gitCommitCount else 0
 
     defaultConfig {
-        applicationId = "com.yifeplayte.gboardwetype"
+        applicationId = "com.yifeplayte.weboard"
         minSdk = 33
         targetSdk = 37
         versionCode = if (reproducibleVersionCode > 0) {
@@ -118,7 +118,7 @@ android {
 androidComponents {
     onVariants { variant ->
         variant.outputs.forEach { output ->
-            output.outputFileName.set("GboardWeType-${output.versionName.get()}.apk")
+            output.outputFileName.set("Weboard-${output.versionName.get()}.apk")
         }
     }
 }

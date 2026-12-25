@@ -23,7 +23,7 @@
 
 int jinterop_main(int argc, char **argv);
 
-#define BRIDGE_LOG(...) __android_log_print(ANDROID_LOG_INFO, "GboardWeType", __VA_ARGS__)
+#define BRIDGE_LOG(...) __android_log_print(ANDROID_LOG_INFO, "Weboard", __VA_ARGS__)
 
 int gwt_embedded = 0;
 int gwt_cmd_fd = -1;
@@ -259,14 +259,14 @@ static void *engine_log_reader(void *arg) {
             if (c == '\n' || c == '\r') {
                 if (len > 0) {
                     line[len] = 0;
-                    __android_log_print(ANDROID_LOG_DEBUG, "GboardWeTypeEngine", "%s", line);
+                    __android_log_print(ANDROID_LOG_DEBUG, "WeboardEngine", "%s", line);
                     len = 0;
                 }
             } else if (c != 0) {
                 line[len++] = c;
                 if (len == sizeof line - 1) {
                     line[len] = 0;
-                    __android_log_print(ANDROID_LOG_DEBUG, "GboardWeTypeEngine", "%s", line);
+                    __android_log_print(ANDROID_LOG_DEBUG, "WeboardEngine", "%s", line);
                     len = 0;
                 }
             }
@@ -274,7 +274,7 @@ static void *engine_log_reader(void *arg) {
     }
     if (len > 0) {
         line[len] = 0;
-        __android_log_print(ANDROID_LOG_DEBUG, "GboardWeTypeEngine", "%s", line);
+        __android_log_print(ANDROID_LOG_DEBUG, "WeboardEngine", "%s", line);
     }
     close(fd);
     return NULL;
@@ -315,7 +315,7 @@ static void redirect_engine_output(int enableLog) {
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_yifeplayte_gboardwetype_engine_NativeEngine_start(
+Java_com_yifeplayte_weboard_engine_NativeEngine_start(
     JNIEnv *env, jobject thiz,
     jstring jniLib, jstring dictDir, jstring assetDir, jstring workDir,
     jstring uin, jboolean enableLog) {
@@ -390,7 +390,7 @@ Java_com_yifeplayte_gboardwetype_engine_NativeEngine_start(
 
     /* 引擎 stdout/stderr 不再写盘：开关开启时逐行进 logcat，关闭时丢弃。 */
     redirect_engine_output(enableLog ? 1 : 0);
-    BRIDGE_LOG("engine log: %s", enableLog ? "logcat (GboardWeTypeEngine)" : "off");
+    BRIDGE_LOG("engine log: %s", enableLog ? "logcat (WeboardEngine)" : "off");
 
     int sv[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
@@ -443,7 +443,7 @@ fail:
 }
 
 JNIEXPORT void JNICALL
-Java_com_yifeplayte_gboardwetype_engine_NativeEngine_send(
+Java_com_yifeplayte_weboard_engine_NativeEngine_send(
     JNIEnv *env, jobject thiz, jstring line) {
     (void)thiz;
     if (g_bridge_fd < 0 || !line) return;
@@ -457,7 +457,7 @@ Java_com_yifeplayte_gboardwetype_engine_NativeEngine_send(
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_yifeplayte_gboardwetype_engine_NativeEngine_command(
+Java_com_yifeplayte_weboard_engine_NativeEngine_command(
     JNIEnv *env, jobject thiz, jstring command) {
     (void)thiz;
     if (g_bridge_fd < 0 || !command) return NULL;
@@ -485,7 +485,7 @@ Java_com_yifeplayte_gboardwetype_engine_NativeEngine_command(
 }
 
 JNIEXPORT void JNICALL
-Java_com_yifeplayte_gboardwetype_engine_NativeEngine_stop(JNIEnv *env, jobject thiz) {
+Java_com_yifeplayte_weboard_engine_NativeEngine_stop(JNIEnv *env, jobject thiz) {
     (void)env;
     (void)thiz;
     if (g_bridge_fd >= 0) {

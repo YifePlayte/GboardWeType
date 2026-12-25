@@ -23,12 +23,12 @@ if [[ -n "${ADB_SERVER_PORT:-}" ]]; then
 fi
 adb_cmd() { "$ADB_BIN" "${ADB_ARGS[@]}" -s "$DEVICE_SERIAL" "$@"; }
 
-PKG=com.yifeplayte.gboardwetype
-MODULE_APK=$(ls -t app/build/outputs/apk/release/GboardWeType-*.apk 2>/dev/null | head -1 || true)
+PKG=com.yifeplayte.weboard
+MODULE_APK=$(ls -t app/build/outputs/apk/release/Weboard-*.apk 2>/dev/null | head -1 || true)
 
 if [[ ${1:-} != "--no-build" ]]; then
   ./gradlew :app:assembleRelease -q
-  MODULE_APK=$(ls -t app/build/outputs/apk/release/GboardWeType-*.apk | head -1)
+  MODULE_APK=$(ls -t app/build/outputs/apk/release/Weboard-*.apk | head -1)
 fi
 [[ -n "$MODULE_APK" ]] || { echo "missing release APK"; exit 1; }
 

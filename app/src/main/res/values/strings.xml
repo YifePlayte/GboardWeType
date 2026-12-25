@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="app_name" translatable="false">GboardWeType</string>
-    <string name="xposed_description">GboardWeType LSPosed module</string>
+    <string name="app_name" translatable="false">Weboard</string>
+    <string name="xposed_description">Weboard LSPosed module</string>
     <string name="module_status_active">Activated</string>
-    <string name="module_status_active_desc">GboardWeType is working</string>
+    <string name="module_status_active_desc">Weboard is working</string>
     <string name="module_status_no_engine">WeType APK not imported</string>
     <string name="module_status_no_engine_desc">Import the official WeType APK in WeType engine below to enable all features</string>
     <string name="module_status_degraded">Some features are degraded</string>
@@ -40,7 +40,7 @@
     <string name="enable_wetype_kernel">WeType pinyin kernel</string>
     <string name="enable_wetype_kernel_summary">Replace Gboard\'s Chinese candidates with the WeType engine for both 26-key and 9-key input.</string>
     <string name="enable_engine_log">Engine log</string>
-    <string name="enable_engine_log_summary">Send engine logs to logcat (tag GboardWeTypeEngine). Off by default; restart Gboard to apply.</string>
+    <string name="enable_engine_log_summary">Send engine logs to logcat (tag WeboardEngine). Off by default; restart Gboard to apply.</string>
     <string name="plus_settings_title">Spelling Plus</string>
     <string name="plus_settings_summary">Spelling Plus · Efficient input</string>
     <string name="plus_master">Spelling Plus · Efficient input</string>
