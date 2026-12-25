@@ -79,7 +79,7 @@ private const val SOURCE_URL = "https://github.com/YifePlayte/GboardWeType"
 private const val ISSUES_URL = "https://github.com/YifePlayte/GboardWeType/issues"
 private const val LICENSE_URL = "https://github.com/YifePlayte/GboardWeType/blob/main/LICENSE"
 private const val MIUIX_URL = "https://github.com/compose-miuix-ui/miuix"
-private val APP_ICON_BACKGROUND = Color(0xFF1B6C4A)
+private val APP_ICON_BACKGROUND = Color(0xFF28D699)
 
 /**
  * About page following the miuix Example About layout: animated OS3 gradient
@@ -241,7 +241,7 @@ private fun AboutContent(
                             .background(APP_ICON_BACKGROUND),
                     ) {
                         Image(
-                            painter = painterResource(R.drawable.ic_foreground),
+                            painter = painterResource(R.mipmap.ic_launcher_foreground),
                             contentDescription = null,
                             modifier = Modifier.size(88.dp),
                         )

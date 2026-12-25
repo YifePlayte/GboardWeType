@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.GboardWeType" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowSplashScreenBackground">@android:color/system_accent1_600</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_foreground</item>
+        <item name="android:windowSplashScreenBackground">@color/ic_launcher_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
     </style>
 </resources>
