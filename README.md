@@ -13,7 +13,7 @@
 ## 目录
 
 ```text
-app/src/main/java/com/yifeplayte/weboard/
+app/src/main/java/io/github/yifeplayte/weboard/
 ├── activity/        Compose/Miuix 设置页（首页、关联设备、跨设备同步、常用语、个人词典、自动学习、引擎等）
 ├── engine/          引擎宿主（EngineDaemon）、运行时导入/补丁、wetap 推送、COS、词库读取
 ├── hook/            LSPosed 注入入口、Gboard hook（WeTypeKernel）、云协议与剪贴板同步

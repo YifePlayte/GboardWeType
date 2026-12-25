@@ -19,7 +19,7 @@ ADB_BIN=${ADB:-adb}
 ADB_ARGS=()
 if [[ -n "${ADB_SERVER_PORT:-}" ]]; then ADB_ARGS+=(-P "$ADB_SERVER_PORT"); fi
 adb_cmd() { "$ADB_BIN" "${ADB_ARGS[@]}" -s "$DEVICE_SERIAL" "$@"; }
-PKG=com.yifeplayte.weboard
+PKG=io.github.yifeplayte.weboard
 GBOARD=com.google.android.inputmethod.latin
 GUEST=/data/user/0/$GBOARD/app_wetype_engine_guest
 UI_XML=$(mktemp "${TMPDIR:-/tmp}/gwt-regression-ui.XXXXXX.xml")

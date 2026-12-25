@@ -6,7 +6,7 @@
 ## 进程边界
 
 ```text
-模块 App 进程 (com.yifeplayte.weboard)
+模块 App 进程 (io.github.yifeplayte.weboard)
 ├── MainActivity / Compose + Miuix 设置页
 ├── EngineImport + EnginePayloadProvider（本地导入与只读 ContentProvider，无需 root）
 ├── HostRestart + RootShell（仅重启 Gboard 使用 root；无 root Toast 提示）

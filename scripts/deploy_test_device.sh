@@ -23,7 +23,7 @@ if [[ -n "${ADB_SERVER_PORT:-}" ]]; then
 fi
 adb_cmd() { "$ADB_BIN" "${ADB_ARGS[@]}" -s "$DEVICE_SERIAL" "$@"; }
 
-PKG=com.yifeplayte.weboard
+PKG=io.github.yifeplayte.weboard
 MODULE_APK=$(ls -t app/build/outputs/apk/release/WeBoard-*.apk 2>/dev/null | head -1 || true)
 
 if [[ ${1:-} != "--no-build" ]]; then

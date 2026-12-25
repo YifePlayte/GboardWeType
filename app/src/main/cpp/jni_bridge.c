@@ -315,7 +315,7 @@ static void redirect_engine_output(int enableLog) {
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_yifeplayte_weboard_engine_NativeEngine_start(
+Java_io_github_yifeplayte_weboard_engine_NativeEngine_start(
     JNIEnv *env, jobject thiz,
     jstring jniLib, jstring dictDir, jstring assetDir, jstring workDir,
     jstring uin, jboolean enableLog) {
@@ -443,7 +443,7 @@ fail:
 }
 
 JNIEXPORT void JNICALL
-Java_com_yifeplayte_weboard_engine_NativeEngine_send(
+Java_io_github_yifeplayte_weboard_engine_NativeEngine_send(
     JNIEnv *env, jobject thiz, jstring line) {
     (void)thiz;
     if (g_bridge_fd < 0 || !line) return;
@@ -457,7 +457,7 @@ Java_com_yifeplayte_weboard_engine_NativeEngine_send(
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_yifeplayte_weboard_engine_NativeEngine_command(
+Java_io_github_yifeplayte_weboard_engine_NativeEngine_command(
     JNIEnv *env, jobject thiz, jstring command) {
     (void)thiz;
     if (g_bridge_fd < 0 || !command) return NULL;
@@ -485,7 +485,7 @@ Java_com_yifeplayte_weboard_engine_NativeEngine_command(
 }
 
 JNIEXPORT void JNICALL
-Java_com_yifeplayte_weboard_engine_NativeEngine_stop(JNIEnv *env, jobject thiz) {
+Java_io_github_yifeplayte_weboard_engine_NativeEngine_stop(JNIEnv *env, jobject thiz) {
     (void)env;
     (void)thiz;
     if (g_bridge_fd >= 0) {

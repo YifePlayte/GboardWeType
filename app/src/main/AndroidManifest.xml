@@ -28,7 +28,7 @@
 
         <provider
             android:name=".engine.EnginePayloadProvider"
-            android:authorities="com.yifeplayte.weboard.enginefiles"
+            android:authorities="io.github.yifeplayte.weboard.enginefiles"
             android:exported="true" />
     </application>
 

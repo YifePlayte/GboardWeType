@@ -22,7 +22,7 @@ android {
             minorApiLevel = 2
         }
     }
-    namespace = "com.yifeplayte.weboard"
+    namespace = "io.github.yifeplayte.weboard"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
@@ -40,7 +40,7 @@ android {
     val reproducibleVersionCode = if (gitCommitCount > 0) 30_000_000 + gitCommitCount else 0
 
     defaultConfig {
-        applicationId = "com.yifeplayte.weboard"
+        applicationId = "io.github.yifeplayte.weboard"
         minSdk = 33
         targetSdk = 37
         versionCode = if (reproducibleVersionCode > 0) {
