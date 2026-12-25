@@ -8,7 +8,7 @@
 - [x] **剪贴板发送端真机验证**：设备A上通过临时 helper 设置剪贴板 PNG，验证 `4814/60 → COS PUT → 4814/36`；服务端拉取到 version 9 type=6 并解密校验 MD5 一致；测试后已清理 helper/图片/导入状态并恢复搜狗默认。
   - 验收：设备A日志出现 `clipboard sync sent image bytes=70 mime=image/png version=9`，服务端拉取并解密一致。
 - [x] **外部 Git 备份创建**：已在仓库外生成备份 bundle（约 1.7 MB，路径不写入仓库）。
-- [ ] **外部 Git 备份清理**：正式签名 release 已验证完成；确认不需要后删除仓库外备份 bundle。
+- [x] **外部 Git 备份清理**：正式签名 release 已验证完成，已确认删除仓库外备份 bundle。
 - [x] **LICENSE**：已补 GPL-3.0 完整 `LICENSE`，README 标注项目与上游许可。
 
 ## Phase 1：稳定性与协议补齐（核心代码债）
@@ -104,7 +104,7 @@
 - **5B 输入级设备回归 / UI 配对端到端**：已新增 `regression_test_device.sh` 覆盖安装/UI/导入/引擎启动/T9+26 键输入/回删/空格提交/联想条/删除/标点/清除/恢复；MediaStore 与剪贴板图片仍依赖临时 helper APK，配对 UI 自动化依赖界面文案，待 CI/设备农场或真实需求出现时再扩展。
 - **5C 更深拆分**：`WeTypeKernel` 组合流程已迁入 `WeTypeCompositionController`，Kernel 仅保留 Gboard hook/反射/生命周期适配；`WeTypeShellState`/`WeTypeKeyRouter`/`WeTypeCandidatePaging`/`WeTypeCompositionPipeline` 均可单测，编辑器/候选输出走窄宿主端口；`jinterop.c` 约 1355 行，JNI 表/命令协议/候选会话管理均为独立编译单元，`daemon_candidates.c` 约 1380 行且职责内聚；`ClipboardSync` 已拆出 Policy/Media/ImageStore/Transfer 并消除重复上传编排。剩余工作主要是设备回归维护（当前设备A脚本覆盖 T9/26 键/回删/空格提交/联想/删除/标点/清除），无需继续为拆而行拆。
 - **5D detekt/ktlint**：会新增插件依赖、校验元数据和大基线；当前 `:app:check` 已包含 JVM 单测、native 测试与 Android lint，暂不叠加额外风格门禁。
-- **5E 外部 bundle**：CI 启用与正式签名 release 验证已完成（见 5E）；仓库外备份 bundle 删除需用户确认。
+- **5E 发布收尾**：CI 启用、正式签名 release 验证与外部备份 bundle 清理均已完成。
 
 ## 建议执行顺序
 
@@ -113,11 +113,10 @@
 3. Phase 5B（自动化测试与设备回归）
 4. Phase 5C（残余文件拆分）
 5. Phase 5D（质量门禁与仓库收尾）
-6. Phase 5E（仅剩外部 bundle 清理确认）
+6. Phase 5E（已完成）
 
 ## 需要确认的点
 
 - 许可证已采用 GPL-3.0。
 - 剪贴板发送端已用现有设备组完成真机验证（测试图片可能短时同步到设备B）。
 - 设备B最近安装版本为 `20261224.56`（仅安装更新/只读，默认 Gboard 未变；后续提交为文档/路线图变更，未重新构建或安装）。
-- 外部备份 bundle 删除时机（正式签名 release 验证已完成）。
