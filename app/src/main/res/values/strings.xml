@@ -295,8 +295,10 @@ These words are only used to improve your voice input and for no other purpose.<
     <string name="about">About</string>
     <string name="about_summary">Version, source code and open-source licenses</string>
     <string name="about_version">v%1$s (%2$d)</string>
-    <string name="about_source">View source</string>
+    <string name="about_source">Source code</string>
     <string name="about_feedback">Report an issue</string>
     <string name="about_license">Open-source license</string>
-    <string name="about_miuix">Miuix UI components</string>
+    <string name="about_source_summary">This project is open source under GPL-3.0</string>
+    <string name="about_author">Author</string>
+    <string name="about_copyright">© 2026 YifePlayte</string>
 </resources>

@@ -5,7 +5,6 @@ package com.yifeplayte.gboardwetype.activity.pages
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,9 +31,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.BlendMode as ComposeBlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -78,8 +77,15 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 private const val SOURCE_URL = "https://github.com/YifePlayte/GboardWeType"
 private const val ISSUES_URL = "https://github.com/YifePlayte/GboardWeType/issues"
 private const val LICENSE_URL = "https://github.com/YifePlayte/GboardWeType/blob/main/LICENSE"
+private const val AUTHOR_URL = "https://github.com/YifePlayte"
 private const val MIUIX_URL = "https://github.com/compose-miuix-ui/miuix"
-private val APP_ICON_BACKGROUND = Color(0xFF28D699)
+private const val DEXKIT_URL = "https://github.com/LuckyPray/DexKit"
+private const val LIBXPOSED_URL = "https://github.com/libxposed/api"
+private const val LIBSU_URL = "https://github.com/topjohnwu/libsu"
+private const val EZHOOKTOOL_URL = "https://github.com/lingqiqi5211/EzHookTool"
+private const val HIDDEN_API_BYPASS_URL = "https://github.com/LSPosed/AndroidHiddenApiBypass"
+private const val ANDROIDX_URL = "https://github.com/androidx/androidx"
+private const val KOTLIN_URL = "https://github.com/JetBrains/kotlin"
 
 /**
  * About page following the miuix Example About layout: animated OS3 gradient
@@ -226,10 +232,16 @@ private fun AboutContent(
                         .padding(logoContentPadding),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
+                    Image(
+                        painter = painterResource(R.drawable.ic_about_monochrome_inverted),
+                        contentDescription = null,
+                        colorFilter = if (titleBackdrop == null) {
+                            ColorFilter.tint(MiuixTheme.colorScheme.onBackground)
+                        } else {
+                            null
+                        },
                         modifier = Modifier
-                            .size(88.dp)
+                            .size(96.dp)
                             .graphicsLayer {
                                 val progress = ((scrollProgressProvider() - 0.35f) / 0.15f)
                                     .coerceIn(0f, 1f)
@@ -237,15 +249,21 @@ private fun AboutContent(
                                 scaleX = 1f - progress * 0.05f
                                 scaleY = 1f - progress * 0.05f
                             }
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(APP_ICON_BACKGROUND),
-                    ) {
-                        Image(
-                            painter = painterResource(R.mipmap.ic_launcher_foreground),
-                            contentDescription = null,
-                            modifier = Modifier.size(88.dp),
-                        )
-                    }
+                            .then(
+                                if (titleBackdrop != null) {
+                                    Modifier.textureBlur(
+                                        backdrop = titleBackdrop,
+                                        shape = RoundedCornerShape(16.dp),
+                                        blurRadius = 100f,
+                                        noiseCoefficient = BlurDefaults.NoiseCoefficient,
+                                        colors = BlurDefaults.blurColors(blendColors = logoBlend),
+                                        contentBlendMode = ComposeBlendMode.DstIn,
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    )
                     Text(
                         text = stringResource(R.string.app_name),
                         modifier = Modifier
@@ -325,6 +343,19 @@ private fun AboutContent(
                                     },
                             )
                         }
+                        item(key = "author") {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = cardColors,
+                            ) {
+                                LinkRow(
+                                    title = stringResource(R.string.about_author),
+                                    summary = "YifePlayte",
+                                    trailing = "GitHub",
+                                    onClick = { uriHandler.openUri(AUTHOR_URL) },
+                                )
+                            }
+                        }
                         item(key = "links") {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Card(
@@ -333,6 +364,7 @@ private fun AboutContent(
                                 ) {
                                     LinkRow(
                                         title = stringResource(R.string.about_source),
+                                        summary = stringResource(R.string.about_source_summary),
                                         trailing = "GitHub",
                                         onClick = { uriHandler.openUri(SOURCE_URL) },
                                     )
@@ -351,13 +383,64 @@ private fun AboutContent(
                                         trailing = "GPL-3.0",
                                         onClick = { uriHandler.openUri(LICENSE_URL) },
                                     )
+                                }
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = cardColors,
+                                ) {
                                     LinkRow(
-                                        title = stringResource(R.string.about_miuix),
+                                        title = "Miuix",
                                         trailing = "Apache-2.0",
                                         onClick = { uriHandler.openUri(MIUIX_URL) },
                                     )
+                                    LinkRow(
+                                        title = "DexKit",
+                                        trailing = "Apache-2.0",
+                                        onClick = { uriHandler.openUri(DEXKIT_URL) },
+                                    )
+                                    LinkRow(
+                                        title = "libxposed",
+                                        trailing = "Apache-2.0",
+                                        onClick = { uriHandler.openUri(LIBXPOSED_URL) },
+                                    )
+                                    LinkRow(
+                                        title = "libsu",
+                                        trailing = "Apache-2.0",
+                                        onClick = { uriHandler.openUri(LIBSU_URL) },
+                                    )
+                                    LinkRow(
+                                        title = "EzHookTool",
+                                        trailing = "MIT",
+                                        onClick = { uriHandler.openUri(EZHOOKTOOL_URL) },
+                                    )
+                                    LinkRow(
+                                        title = "AndroidHiddenApiBypass",
+                                        trailing = "Apache-2.0",
+                                        onClick = { uriHandler.openUri(HIDDEN_API_BYPASS_URL) },
+                                    )
+                                    LinkRow(
+                                        title = "AndroidX / Compose",
+                                        trailing = "Apache-2.0",
+                                        onClick = { uriHandler.openUri(ANDROIDX_URL) },
+                                    )
+                                    LinkRow(
+                                        title = "Kotlin",
+                                        trailing = "Apache-2.0",
+                                        onClick = { uriHandler.openUri(KOTLIN_URL) },
+                                    )
                                 }
                             }
+                        }
+                        item(key = "copyright") {
+                            Text(
+                                text = stringResource(R.string.about_copyright),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp, bottom = 8.dp),
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center,
+                            )
                         }
                         item(key = "bottomSpacer") {
                             Spacer(modifier = Modifier.height(12.dp))
@@ -420,10 +503,12 @@ private fun glassCardColors(): CardColors {
 private fun LinkRow(
     title: String,
     trailing: String,
+    summary: String? = null,
     onClick: () -> Unit,
 ) {
     ArrowPreference(
         title = title,
+        summary = summary,
         endActions = {
             Text(
                 text = trailing,
