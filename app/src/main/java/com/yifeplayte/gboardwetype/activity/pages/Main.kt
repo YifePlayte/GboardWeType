@@ -40,6 +40,7 @@ enum class CloudPage {
     AUX_INPUT,
     ENGINE,
     FUZZY_PINYIN,
+    ABOUT,
 }
 
 data object HomeRoute : NavKey
@@ -148,6 +149,7 @@ fun Main() {
                             onImportedChanged = { engineImported.value = it },
                         )
                         CloudPage.FUZZY_PINYIN -> FuzzyPinyinPage(onBack = pop)
+                        CloudPage.ABOUT -> AboutPage(onBack = pop)
                     }
                 }
             }

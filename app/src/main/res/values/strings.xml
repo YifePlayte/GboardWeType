@@ -291,4 +291,12 @@ These words are only used to improve your voice input and for no other purpose.<
     <string name="cross_device_sync_not_linked">No device linked</string>
     <string name="cross_device_sync_not_linked_summary">Link a device on the Linked devices page first</string>
     <string name="cross_device_sync_update_failed">Update failed. Try again later.</string>
+    <string name="other">Other</string>
+    <string name="about">About</string>
+    <string name="about_summary">Version, source code and open-source licenses</string>
+    <string name="about_version">v%1$s (%2$d)</string>
+    <string name="about_source">View source</string>
+    <string name="about_feedback">Report an issue</string>
+    <string name="about_license">Open-source license</string>
+    <string name="about_miuix">Miuix UI components</string>
 </resources>

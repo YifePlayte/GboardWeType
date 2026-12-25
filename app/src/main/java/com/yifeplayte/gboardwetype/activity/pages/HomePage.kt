@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -24,6 +25,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import com.yifeplayte.gboardwetype.App
 import com.yifeplayte.gboardwetype.R
@@ -39,9 +41,12 @@ import com.yifeplayte.gboardwetype.engine.RuntimeIssue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.yifeplayte.gboardwetype.utils.SharedPreferences.isModuleActivated
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.VerticalScrollBar
 import top.yukonga.miuix.kmp.basic.rememberScrollBarAdapter
 import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
@@ -135,6 +140,25 @@ fun HomePage(
                             inputModifier = Modifier.bringIntoViewRequester(inputBringIntoView),
                             onInputFocusChanged = { inputFocused = it },
                         )
+                        item {
+                            SmallTitle(text = stringResource(R.string.other))
+                        }
+                        item {
+                            val navigate = LocalCloudNavigate.current
+                            Card(
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp)
+                                    .padding(bottom = 12.dp),
+                            ) {
+                                ArrowPreference(
+                                    title = stringResource(R.string.about),
+                                    summary = stringResource(R.string.about_summary),
+                                    onClick = {
+                                        navigate(CloudRoute(CloudPage.ABOUT))
+                                    },
+                                )
+                            }
+                        }
                         bottomSpacer()
                     }
                     VerticalScrollBar(

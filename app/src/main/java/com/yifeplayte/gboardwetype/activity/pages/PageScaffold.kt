@@ -72,7 +72,7 @@ fun PageScaffold(
 }
 
 @Composable
-private fun BackNavigationIcon(onClick: () -> Unit) {
+internal fun BackNavigationIcon(onClick: () -> Unit) {
     val layoutDirection = LocalLayoutDirection.current
     IconButton(onClick = onClick) {
         Icon(
