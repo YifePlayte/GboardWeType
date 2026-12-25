@@ -80,6 +80,21 @@ SIGNING_KEY_PASSWORD=**** \
 apksigner verify --print-certs app/build/outputs/apk/release/GboardWeType-*.apk
 ```
 
+### CI 产物
+
+每次构建上传两个 artifact：
+
+| Artifact | 内容 |
+| --- | --- |
+| `app-release` | `GboardWeType-<version>.apk`（正式签名 APK） |
+| `test-reports` | 单元测试报告目录 |
+
+免登录下载最新构建（[nightly.link](https://nightly.link) 只支持 `*.zip` 下载）：
+
+```text
+https://nightly.link/YifePlayte/GboardWeType/workflows/ci/main/app-release.zip
+```
+
 ## 使用
 
 1. 安装 APK，在 LSPosed 中启用模块，作用域勾选 `com.google.android.inputmethod.latin`。
