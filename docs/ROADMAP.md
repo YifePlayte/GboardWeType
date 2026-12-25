@@ -1,6 +1,6 @@
 # GboardWeType 剩余技术债计划
 
-> 不含 CI 启用事项（`.github/workflows/ci.yml.disabled` 待仓库配置 secrets 后单独处理）。
+> CI 工作流见 `.github/workflows/ci.yml`（上传签名 APK 与测试报告）。
 > 文中设备A为可修改测试设备，设备B为仅安装更新/只读设备。
 
 ## Phase 0：验证与收尾（低风险，先做）
@@ -94,8 +94,8 @@
 
 ### 5E 需要确认的发布事项
 
-- [x] **分支策略**：已删除旧 `master`（`5a803b9`）并将 `clean` 重命名为 `master`，仓库仅保留单一 `master` 分支。
-- [ ] **CI 启用**：`.github/workflows/ci.yml.disabled` 改名启用并配置四个签名 secrets（`SIGNING_KEYSTORE_BASE64`/`SIGNING_STORE_PASSWORD`/`SIGNING_KEY_ALIAS`/`SIGNING_KEY_PASSWORD`）。
+- [x] **分支策略**：已删除旧 `master`（`5a803b9`）并将 `clean` 重命名为 `master`；后续统一改名为 `main`，仓库仅保留单一 `main` 分支。
+- [x] **CI 启用**：`.github/workflows/ci.yml` 已启用（push `main` / PR / `workflow_dispatch`），四个签名 secrets 已配置；运行单测、native 测试、lint、release 构建、`apksigner verify`，并上传 `app-release` APK 与 `test-reports`。
 - [ ] **正式签名 release 验证**：提供 keystore 环境变量后构建并 `apksigner verify --print-certs`；验证完成后删除仓库外备份 bundle。
 - [x] **Git 历史脱敏**：已用 `git filter-branch` 重写全部 60 个提交，清理历史中的旧 UIN/设备码/组 ID/匹配码、本地绝对路径、真机型号、测试包名、旧测试设备编号/端口与旧脚本名；已删除 `refs/original`、过期 reflog 并 `git gc --prune=now` 清除不可达对象。复扫所有可达提交与提交消息无残留；提交 hash 已变化，当前树与重写前一致。
 

@@ -36,7 +36,7 @@ docs/
 ├── ROADMAP.md       剩余技术债与阶段计划
 ├── TODO.md          发布/CI 待办
 └── history/         开发与逆向历史归档（PLAN.md / ENGINE_CONTRACT.md）
-.github/workflows/ci.yml.disabled  JVM/原生单测 + lint + release 构建模板（当前禁用）
+.github/workflows/ci.yml  JVM/原生单测 + lint + release 构建（上传签名 APK 与测试报告）
 scripts/deploy_test_device.sh  仅测试设备的 LSPosed 部署脚本（需显式确认）
 scripts/test_native.sh  宿主机 C 测试（行协议/候选缓存/队列/命令协议）
 scripts/regression_test_device.sh  测试设备核心回归（导入/启动/清除，需显式确认）
@@ -52,8 +52,8 @@ scripts/regression_test_device.sh  测试设备核心回归（导入/启动/清�
 `gradle/libs.versions.toml`，并带 `app/gradle.lockfile` 与
 `gradle/verification-metadata.xml`。
 
-仅构建 `arm64-v8a`；模块 APK 不包含微信引擎库/词库。CI 工作流模板见
-`.github/workflows/ci.yml.disabled`（当前按要求禁用，重命名为 `.yml` 并启用 workflow 后生效）。
+仅构建 `arm64-v8a`；模块 APK 不包含微信引擎库/词库。CI 工作流见
+`.github/workflows/ci.yml`（push `main` / PR / `workflow_dispatch`；校验签名并上传 `app-release` APK 与 `test-reports`）。
 
 ### 签名
 
