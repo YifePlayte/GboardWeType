@@ -1,5 +1,7 @@
 # WeBoard
 
+<a href="https://github.com/Xposed-Modules-Repo/io.github.yifeplayte.weboard/releases"><img alt="GitHub all releases" src="https://img.shields.io/github/downloads/Xposed-Modules-Repo/io.github.yifeplayte.weboard/total?label=Downloads"></a> <a href="https://github.com/Xposed-Modules-Repo/io.github.yifeplayte.weboard/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Xposed-Modules-Repo/io.github.yifeplayte.weboard?label=Release"></a> <a href="https://github.com/YifePlayte/WeBoard/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/YifePlayte/WeBoard?style=flat"></a> <a href="https://github.com/YifePlayte/WeBoard/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/YifePlayte/WeBoard"></a> <a href="https://github.com/YifePlayte/WeBoard/blob/main/LICENSE"><img alt="GitHub license" src="https://img.shields.io/github/license/YifePlayte/WeBoard"></a>
+
 用微信输入法（WeType）4.0.5 的拼音引擎接管 Gboard 中文候选的 LSPosed 模块。
 
 ## 工作方式
