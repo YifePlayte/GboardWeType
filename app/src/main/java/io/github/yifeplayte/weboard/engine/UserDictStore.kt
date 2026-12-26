@@ -9,12 +9,13 @@ import java.nio.charset.StandardCharsets
 /**
  * Read-only reader for the engine's persisted user-dictionary LevelDB.
  *
- * The WeType engine stores automatically learned words in
- * `work/userdict/v5/<timestamp>/` as a standard LevelDB (`*.ldb` SSTables plus
- * `*.log` write-ahead logs). Learned entries use keys `!v2u!<pinyin>` and the
- * value is a sequence of records: a 51-byte header (u16 word byte length at
- * offset 1, u32 last-update time in seconds at offset 7) followed by the UTF-8
- * word bytes. This parser only reads files and never touches the engine.
+ * WeType 4.0.5 stores them in
+ * `work/userdict/user_kv_encrypted_v1/words/import_<id>/` using `WXKVENC1`
+ * encrypted LevelDB files; older engines use `work/userdict/v5/<timestamp>/`
+ * plaintext LevelDB. Learned entries use keys `!v2u!<pinyin>` and the value is
+ * a sequence of records: a 51-byte header (u16 word byte length at offset 1,
+ * u32 last-update time in seconds at offset 7) followed by the UTF-8 word
+ * bytes. This parser only reads files and never touches the engine.
  */
 internal object UserDictStore {
     data class LearnedWord(val word: String, val pinyin: String, val seq: Long, val timestamp: Long)
@@ -71,8 +72,18 @@ internal object UserDictStore {
     fun read(workDir: File, limit: Int = MAX_LISTED): Snapshot? {
         val root = File(workDir, "userdict")
         if (!root.isDirectory) return null
-        val dbDir = findLatestDatabase(root) ?: return Snapshot(0, emptyList())
+        val encryptedDir = findEncryptedDatabase(root)
+        if (encryptedDir != null) {
+            val snapshot = runCatching { readDatabase(encryptedDir, encrypted = true, limit) }.getOrNull()
+            if (snapshot != null) return snapshot
+        }
+        val dbDir = findLatestDatabase(root)
+        if (dbDir == null) return if (encryptedDir != null) null else Snapshot(0, emptyList())
+        return readDatabase(dbDir, encrypted = false, limit)
+    }
 
+    private fun readDatabase(dbDir: File, encrypted: Boolean, limit: Int): Snapshot? {
+        val keyMaterial = if (encrypted) UserDictCrypto.loadKey(dbDir) ?: return null else null
         var result: Snapshot? = null
         repeat(2) { attempt ->
             val before = snapshotSignature(dbDir)
@@ -80,9 +91,18 @@ internal object UserDictStore {
             val merged = HashMap<String, Entry>()
             var syncInfoSeq = -1L
             var syncInfoValue: ByteArray? = null
+            var decryptFailed = false
             for ((name, _, _) in before) {
                 val file = File(dbDir, name)
-                val bytes = readSnapshotBytes(file) ?: continue
+                val rawBytes = readSnapshotBytes(file) ?: continue
+                val bytes = if (encrypted) {
+                    UserDictCrypto.decryptFile(rawBytes, keyMaterial!!) ?: run {
+                        decryptFailed = true
+                        continue
+                    }
+                } else {
+                    rawBytes
+                }
                 val entries = runCatching {
                     if (file.extension.equals("log", ignoreCase = true)) readLog(bytes)
                     else readTable(bytes)
@@ -97,6 +117,10 @@ internal object UserDictStore {
                     }
                     merge(merged, entry)
                 }
+            }
+            if (decryptFailed) {
+                if (attempt == 0 && snapshotSignature(dbDir) != before) return@repeat
+                return null
             }
             val learned = merged.values
                 .asSequence()
@@ -120,10 +144,26 @@ internal object UserDictStore {
         return result
     }
 
+    private fun findEncryptedDatabase(root: File): File? {
+        val base = File(root, "user_kv_encrypted_v1/words")
+        if (!base.isDirectory) return null
+        val active = File(base, "active.conf")
+            .takeIf { it.isFile }
+            ?.let { runCatching { it.readText().trim() }.getOrNull() }
+            ?.takeIf { it.isNotBlank() }
+        if (active != null) {
+            val activeDir = File(base, active)
+            if (activeDir.isDirectory) return activeDir
+        }
+        return base.listFiles().orEmpty()
+            .filter { it.isDirectory && it.name.startsWith("import_") }
+            .maxWithOrNull(compareBy<File> { it.lastModified() }.thenBy { it.name })
+    }
+
     private fun findLatestDatabase(root: File): File? {
         val candidates = ArrayList<File>()
         for (version in root.listFiles().orEmpty()) {
-            if (!version.isDirectory) continue
+            if (!version.isDirectory || version.name.startsWith("user_kv_encrypted")) continue
             for (dir in version.listFiles().orEmpty()) {
                 if (dir.isDirectory) candidates.add(dir)
             }
