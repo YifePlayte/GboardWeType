@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import io.github.yifeplayte.weboard.engine.EngineBatch
+import io.github.yifeplayte.weboard.engine.DoublePinConfig
 import io.github.yifeplayte.weboard.engine.EngineDaemon
 import io.github.yifeplayte.weboard.engine.EngineInputContext
 import io.github.yifeplayte.weboard.engine.EngineSessionProfile
@@ -335,10 +336,23 @@ internal class WeTypeCompositionController(
             Log.i("WeType hardware keyboard mode")
         }
         if (softKey.code != KeyEvent.KEYCODE_SPACE) lastSpaceTapAt = 0L
+        val hasComposition = shell.hasComposition()
+        val routeKey = if (hasComposition && !softKey.physical &&
+            (softKey.code == KeyEvent.KEYCODE_APOSTROPHE ||
+                softKey.code == KeyEvent.KEYCODE_SHIFT_LEFT ||
+                softKey.code == KeyEvent.KEYCODE_SHIFT_RIGHT) &&
+            DoublePinConfig.usesSemicolon(
+                DoublePinConfig.normalize(XSharedPreferences.getInt(DoublePinConfig.KEY, 0))
+            )
+        ) {
+            softKey.copy(code = KeyEvent.KEYCODE_SEMICOLON, text = ";", data = ";")
+        } else {
+            softKey
+        }
         val command = WeTypeKeyRouter.route(
-            softKey,
+            routeKey,
             actions,
-            shell.hasComposition(),
+            hasComposition,
         ) ?: return false
         return when (command) {
             is WeTypeKeyCommand.CommitThenInsert -> {
@@ -472,8 +486,20 @@ internal class WeTypeCompositionController(
                     // to a T9 digit buffer.
                     return
                 }
-                softKey.text?.lowercase()?.firstOrNull()?.takeIf { it in 'a'..'z' }
-                    ?: return
+                val ch = if (softKey.code == KeyEvent.KEYCODE_SEMICOLON) {
+                    ';'
+                } else {
+                    softKey.text?.lowercase()?.firstOrNull() ?: return
+                }
+                if (ch == ';') {
+                    if (!DoublePinConfig.usesSemicolon(
+                            DoublePinConfig.normalize(XSharedPreferences.getInt(DoublePinConfig.KEY, 0))
+                        )
+                    ) return
+                } else if (ch !in 'a'..'z') {
+                    return
+                }
+                ch
             }
         }
         appendShellChar(ch)
@@ -502,7 +528,7 @@ internal class WeTypeCompositionController(
                     lastSegment = shell.segments.lastOrNull()
                     val last = shell.buffer.lastOrNull()
                     trailingSeparator = last != null &&
-                        !(if (shell.t9) last in '2'..'9' else last in 'a'..'z')
+                        !(if (shell.t9) last in '2'..'9' else WeTypeShellFormatter.isKeyChar(last))
                 }
                 latch.countDown()
             }
@@ -562,7 +588,11 @@ internal class WeTypeCompositionController(
 
     private fun appendShellChar(ch: Char) {
         val daemon = engineProvider() ?: return
-        if (shell.t9 && ch !in '2'..'9') return
+        if (shell.t9) {
+            if (ch !in '2'..'9') return
+        } else if (!WeTypeShellFormatter.isKeyChar(ch)) {
+            return
+        }
         val first = shell.buffer.isEmpty()
         val t9 = shell.t9
         val inputContext = if (first) captureInputContext(0) else null
@@ -642,13 +672,13 @@ internal class WeTypeCompositionController(
         if (shell.buffer.isEmpty()) return
         val syllable = syllables[index]
         Log.i("WeType shell syllable hint index=$index syllable=$syllable")
-        val letters = if (shell.t9) shell.buffer.filter { it in '2'..'9' } else shell.buffer.filter { it in 'a'..'z' }.toString()
+        val letters = if (shell.t9) shell.buffer.filter { it in '2'..'9' } else shell.buffer.filter(WeTypeShellFormatter::isKeyChar).toString()
         val gen = shell.generation.incrementAndGet()
         pipeline.submitFeed {
             val hinted = runCatching { daemon.hintSyllable(index) }.getOrNull() ?: return@submitFeed
             mainHandler.post {
                 if (gen != shell.generation.get()) return@post
-                val hintedInput = hinted.input.filter { it in 'a'..'z' }
+                val hintedInput = hinted.input.filter(WeTypeShellFormatter::isKeyChar)
                 if (!shell.t9 && hintedInput.isNotEmpty()) {
                     // Engine's PendingInput is authoritative after a syllable
                     // hint (e.g. ceshi -> cesui); mirror it in both buffers.

@@ -182,6 +182,21 @@ static void test_command_protocol(void) {
     assert(strcmp(t9_group('9'), "wxyz") == 0);
     assert(t9_group('1') == NULL);
 
+    assert(wetype_double_pin_solution("0") == 0);
+    assert(wetype_double_pin_solution("3") == 3);
+    assert(wetype_double_pin_solution("7") == 7);
+    assert(wetype_double_pin_solution("8") == 0);
+    assert(wetype_double_pin_solution("3x") == 0);
+    assert(wetype_double_pin_solution(NULL) == 0);
+    memset(&g_aug, 0, sizeof g_aug);
+    g_aug.magic = JO_MAGIC;
+    g_double_pin_solution = 3;
+    apply_double_pin_config();
+    assert(obj_int_field(&g_aug, "double_pin_solution", 0) == 3);
+    g_double_pin_solution = 9;
+    apply_double_pin_config();
+    assert(obj_int_field(&g_aug, "double_pin_solution", -1) == 0);
+
     close(fds[0]);
     close(fds[1]);
     g_in_len = 0;

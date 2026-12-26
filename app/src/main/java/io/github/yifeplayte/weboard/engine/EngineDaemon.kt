@@ -27,6 +27,8 @@ class EngineDaemon(
     private val identityJson: String = "",
     /** Forward engine stdout/stderr to logcat instead of discarding it. */
     private val logEnabled: Boolean = false,
+    /** Initial 26-key double-pinyin scheme (0 = full pinyin). */
+    doublePinSolution: Int = 0,
     /** Pulls the imported APK from the module app when payload needs rebuilding. */
     private val prepareImportedApk: (() -> Unit)? = null,
 ): PinyinEngine {
@@ -35,6 +37,9 @@ class EngineDaemon(
     private val workDir = File(baseDir, "work")
     private val libDir = File(baseDir, "lib")
     private val lock = Object()
+
+    @Volatile
+    private var doublePinSolution: Int = DoublePinConfig.normalize(doublePinSolution)
 
     @Volatile
     override var isReady = false
@@ -119,7 +124,7 @@ class EngineDaemon(
     override fun input(keys: String): EngineBatch? = if (starting) null else synchronized(lock) {
         if (starting) return@synchronized null
         if (!ensureStartedLocked()) return null
-        val normalized = keys.filter { it in 'a'..'z' }
+        val normalized = keys.filter { it in 'a'..'z' || it == ';' }
         if (normalized.isEmpty()) return null
         val line = command("B $normalized") ?: return null
         parseBatch(line)
@@ -130,7 +135,7 @@ class EngineDaemon(
         val normalized = if (t9) {
             keys.filter { it in '2'..'9' }
         } else {
-            keys.filter { it in 'a'..'z' }
+            keys.filter { it in 'a'..'z' || it == ';' }
         }
         if (normalized.isEmpty()) return@synchronized false
         try {
@@ -148,7 +153,7 @@ class EngineDaemon(
 
     override fun awaitCandidates(input: String, t9: Boolean): EngineBatch? = synchronized(lock) {
         if (!isReady || input.isEmpty()) return null
-        val normalized = if (t9) input.filter { it in '2'..'9' } else input.filter { it in 'a'..'z' }
+        val normalized = if (t9) input.filter { it in '2'..'9' } else input.filter { it in 'a'..'z' || it == ';' }
         if (normalized.isEmpty()) return null
         val line = command("EW ${if (t9) 1 else 0} $normalized") ?: return null
         if (line == "UNCHANGED") return null
@@ -283,6 +288,16 @@ class EngineDaemon(
         synchronized(lock) {
             if (!isReady) return
             command(if (t9) "KB 1" else "KB 0")
+        }
+    }
+
+    override fun setDoublePinSolution(solution: Int) {
+        synchronized(lock) {
+            val normalized = DoublePinConfig.normalize(solution)
+            if (doublePinSolution == normalized) return
+            doublePinSolution = normalized
+            if (!isReady) return
+            runCatching { command("DP $normalized") }
         }
     }
 
@@ -799,6 +814,13 @@ class EngineDaemon(
                 android.system.Os.setenv(
                     "WETYPE_PACKAGE_TYPE",
                     WeTypeProtocol.PACKAGE_TYPE.toString(),
+                    true,
+                )
+            }
+            runCatching {
+                android.system.Os.setenv(
+                    "WETYPE_DOUBLE_PIN",
+                    doublePinSolution.toString(),
                     true,
                 )
             }

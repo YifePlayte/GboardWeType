@@ -33,6 +33,15 @@ class WeTypeShellFormatterTest {
     }
 
     @Test
+    fun treatsSemicolonAsInputKeyForDoublePinyin() {
+        assertEquals("ni", WeTypeShellFormatter.coveredBuffer("ni;hao", 2, false))
+        assertEquals(";hao", WeTypeShellFormatter.remainingBuffer("ni;hao", 2, false))
+        assertEquals("xy;z", WeTypeShellFormatter.replaceFedLetters("ab;c", "xy;z"))
+        assertEquals("ni;", WeTypeShellFormatter.normalize("NI;"))
+        assertEquals("ni;", WeTypeShellFormatter.pendingDisplay("ni;", "ni;", false))
+    }
+
+    @Test
     fun normalizesAndDisplaysPending() {
         assertEquals("abc", WeTypeShellFormatter.normalize("A-B C"))
         assertEquals("xi'an", WeTypeShellFormatter.pendingDisplay("xi'an", "xi an", false))

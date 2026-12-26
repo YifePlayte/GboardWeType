@@ -91,6 +91,17 @@
     <string name="aux_double_space_summary">Press space twice to insert 。</string>
     <string name="aux_fuzzy_pinyin">Fuzzy pinyin</string>
     <string name="aux_fuzzy_pinyin_summary">z = zh · c = ch · s = sh</string>
+    <string name="aux_double_pin">Double-pinyin scheme</string>
+    <string name="aux_double_pin_summary">Full pinyin by default; 7 26-key schemes including Sogou, Microsoft and Xiaohe</string>
+    <string name="double_pin_title">Double-pinyin scheme</string>
+    <string name="double_pin_off">Full pinyin (off)</string>
+    <string name="double_pin_sogou">Sogou double pinyin</string>
+    <string name="double_pin_microsoft">Microsoft double pinyin</string>
+    <string name="double_pin_xiaohe">Xiaohe double pinyin</string>
+    <string name="double_pin_plusplus">Pinyin++ double pinyin</string>
+    <string name="double_pin_nature">Ziranma double pinyin</string>
+    <string name="double_pin_ziguang">Ziguang double pinyin</string>
+    <string name="double_pin_smartabc">Smart ABC double pinyin</string>
     <string name="aux_english_autocorrect">English keyboard - Word auto-correction</string>
     <string name="aux_english_autocorrect_summary">Automatically correct English spelling</string>
     <string name="aux_association">Association after input</string>

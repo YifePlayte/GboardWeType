@@ -89,6 +89,17 @@
     <string name="aux_double_space_summary">连续按两次空格输入「。」</string>
     <string name="aux_fuzzy_pinyin">模糊拼音</string>
     <string name="aux_fuzzy_pinyin_summary">z = zh · c = ch · s = sh</string>
+    <string name="aux_double_pin">双拼方案</string>
+    <string name="aux_double_pin_summary">默认全拼，可选搜狗、微软、小鹤等 7 套 26 键双拼</string>
+    <string name="double_pin_title">双拼方案</string>
+    <string name="double_pin_off">全拼（不使用双拼）</string>
+    <string name="double_pin_sogou">搜狗双拼</string>
+    <string name="double_pin_microsoft">微软双拼</string>
+    <string name="double_pin_xiaohe">小鹤双拼</string>
+    <string name="double_pin_plusplus">拼音加加</string>
+    <string name="double_pin_nature">自然码</string>
+    <string name="double_pin_ziguang">紫光双拼</string>
+    <string name="double_pin_smartabc">智能 ABC 双拼</string>
     <string name="aux_english_autocorrect">英文键盘 - 单词自动改正</string>
     <string name="aux_english_autocorrect_summary">自动改正英文单词拼写</string>
     <string name="aux_association">输入后联想</string>

@@ -97,7 +97,7 @@ internal class WeTypeShellState {
         val pendingRaw = if (t9) {
             pendingDisplay().filter { it in 'a'..'z' || it in 'A'..'Z' }
         } else {
-            buffer.filter { it in 'a'..'z' || it in 'A'..'Z' }
+            buffer.filter { it in 'a'..'z' || it in 'A'..'Z' || it == ';' }
         }
         return committedText() + pendingRaw
     }
@@ -184,7 +184,7 @@ internal class WeTypeShellState {
             trailingSeparator -> {
                 if (buffer.isNotEmpty()) {
                     val last = buffer.last()
-                    val fedChar = if (t9) last in '2'..'9' else last in 'a'..'z'
+                    val fedChar = if (t9) last in '2'..'9' else WeTypeShellFormatter.isKeyChar(last)
                     if (!fedChar) buffer.setLength(buffer.length - 1)
                 }
                 DropLastOutcome.SEPARATOR_REMOVED
@@ -200,7 +200,7 @@ internal class WeTypeShellState {
                 var idx = buffer.length - 1
                 while (idx >= 0) {
                     val c = buffer[idx]
-                    val fedChar = if (t9) c in '2'..'9' else c in 'a'..'z'
+                    val fedChar = if (t9) c in '2'..'9' else WeTypeShellFormatter.isKeyChar(c)
                     if (fedChar) {
                         buffer.deleteCharAt(idx)
                         break
@@ -214,7 +214,7 @@ internal class WeTypeShellState {
                 val synced = if (t9) {
                     WeTypeShellFormatter.t9DigitsOf(input)
                 } else {
-                    input.filter { it in 'a'..'z' }
+                    input.filter(WeTypeShellFormatter::isKeyChar)
                 }
                 if (synced.isNotEmpty()) {
                     if (t9) {

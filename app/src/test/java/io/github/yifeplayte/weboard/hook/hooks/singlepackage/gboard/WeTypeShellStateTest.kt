@@ -130,6 +130,38 @@ class WeTypeShellStateTest {
     }
 
     @Test
+    fun handlesSemicolonFinalInPartialCommitAndDropLast() {
+        val shell = WeTypeShellState()
+        shell.buffer.append("x;hk")
+        shell.fed.append("x;hk")
+        shell.batch = EngineBatch(1, listOf(4), listOf("行"), pinyin = "x ;hk", covers = listOf(2))
+        val partial = shell.planCommit()!!
+        assertEquals(WeTypeShellState.CommitKind.PARTIAL, partial.kind)
+        assertEquals("行", partial.word)
+        assertEquals("hk", partial.restFed)
+        assertEquals("行hk", partial.display)
+        assertEquals(ShellSegment("行", "x;", "x;"), shell.segments.single())
+        assertEquals("hk", shell.buffer.toString())
+
+        shell.buffer.setLength(0)
+        shell.fed.setLength(0)
+        shell.segments.clear()
+        shell.buffer.append("x;")
+        shell.fed.append("x;")
+        assertEquals(
+            WeTypeShellState.DropLastOutcome.INPUT_TRIMMED,
+            shell.applyDropLast("x", "x;", null, trailingSeparator = false),
+        )
+        assertEquals("x", shell.buffer.toString())
+        assertEquals("x", shell.fed.toString())
+        assertEquals(
+            WeTypeShellState.DropLastOutcome.INPUT_TRIMMED,
+            shell.applyDropLast("", "x", null, trailingSeparator = false),
+        )
+        assertEquals("", shell.buffer.toString())
+    }
+
+    @Test
     fun plansCommitModesAndUpdatesState() {
         val shell = WeTypeShellState()
         assertNull(

@@ -4,8 +4,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
@@ -14,9 +17,14 @@ import io.github.yifeplayte.weboard.R
 import io.github.yifeplayte.weboard.activity.ui.SPSwitch
 import io.github.yifeplayte.weboard.activity.ui.WithServiceReady
 import io.github.yifeplayte.weboard.activity.ui.rememberServiceReady
+import io.github.yifeplayte.weboard.engine.DoublePinConfig
 import io.github.yifeplayte.weboard.engine.FuzzyPinyinConfig
+import io.github.yifeplayte.weboard.utils.SharedPreferences.get
+import io.github.yifeplayte.weboard.utils.SharedPreferences.mSP
+import io.github.yifeplayte.weboard.utils.SharedPreferences.put
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
@@ -86,6 +94,14 @@ fun AuxInputPage(onBack: () -> Unit) {
                             enabled = serviceReady,
                             onClick = {
                                 if (serviceReady) navigate(CloudRoute(CloudPage.FUZZY_PINYIN))
+                            },
+                        )
+                        ArrowPreference(
+                            title = stringResource(R.string.aux_double_pin),
+                            summary = stringResource(R.string.aux_double_pin_summary),
+                            enabled = serviceReady,
+                            onClick = {
+                                if (serviceReady) navigate(CloudRoute(CloudPage.DOUBLE_PIN))
                             },
                         )
                     }
@@ -168,6 +184,66 @@ fun FuzzyPinyinPage(onBack: () -> Unit) {
                                 titleId = fuzzyTitleRes(item.key),
                                 defaultValue = item.default,
                                 enabled = enabled,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+private fun doublePinTitleRes(solution: Int): Int = when (solution) {
+    0 -> R.string.double_pin_off
+    1 -> R.string.double_pin_sogou
+    2 -> R.string.double_pin_microsoft
+    3 -> R.string.double_pin_xiaohe
+    4 -> R.string.double_pin_plusplus
+    5 -> R.string.double_pin_nature
+    6 -> R.string.double_pin_ziguang
+    7 -> R.string.double_pin_smartabc
+    else -> R.string.double_pin_off
+}
+
+@Composable
+fun DoublePinPage(onBack: () -> Unit) {
+    val serviceReady = rememberServiceReady()
+    WithServiceReady(serviceReady) {
+        PageScaffold(
+            title = stringResource(R.string.double_pin_title),
+            onBack = onBack,
+        ) { innerPadding, scrollBehavior ->
+            var selected by remember { mutableStateOf(0) }
+            LaunchedEffect(serviceReady) {
+                if (serviceReady) {
+                    selected = DoublePinConfig.normalize(mSP?.get(DoublePinConfig.KEY, 0) ?: 0)
+                }
+            }
+            LazyColumn(
+                modifier = Modifier
+                    .scrollEndHaptic()
+                    .overScrollVertical()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .fillMaxSize(),
+                contentPadding = innerPadding,
+            ) {
+                item {
+                    Card(
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp)
+                    ) {
+                        for (solution in DoublePinConfig.SOLUTIONS) {
+                            RadioButtonPreference(
+                                title = stringResource(doublePinTitleRes(solution)),
+                                selected = selected == solution,
+                                onClick = {
+                                    if (serviceReady && selected != solution) {
+                                        selected = solution
+                                        mSP?.put(DoublePinConfig.KEY, solution)
+                                    }
+                                },
                             )
                         }
                     }

@@ -767,6 +767,7 @@ int g_host_alt_kb = 0;          /* N.C1(t.r): alternative words keyboard */
 int g_host_hardware_kb = 0;     /* hardware.i.b(): hardware keyboard connected */
 int g_host_large_screen = 0;    /* l1.V1(): LARGE layout (landscape/unfoldable) */
 int g_keyboard_type = 0;        /* SessionConfig.keyboard_type: 0 pinyin/QWERTY, 1 T9 */
+int g_double_pin_solution = 0;  /* SessionConfig.InputAugmenter.double_pin_solution */
 /* 嵌套配置对象：结构与默认值取自官方 APK 的 com/tencent/wxhld/info/SessionConfig。
  * 真实 app 由 Java 构造函数填好默认值；这里若缺失，胶水层 auto-complete 会给全 0
  * 的空对象——其中 InputAugmenter 的 enable_exchange（相邻字母乱序纠错）等五个
@@ -796,8 +797,8 @@ static void build_sesscfg_nested(void) {
     obj_set(&g_aug, "enable_keyboard_neighbour", 'z', (void *)1);
     obj_set(&g_aug, "enable_insert_at_middle", 'z', (void *)1);
     obj_set(&g_aug, "enable_skip", 'z', (void *)1);
-    const int double_pin_solution = wetype_double_pin_solution(getenv("WETYPE_DOUBLE_PIN"));
-    obj_set(&g_aug, "double_pin_solution", 'i', (void *)(long)double_pin_solution);
+    g_double_pin_solution = wetype_double_pin_solution(getenv("WETYPE_DOUBLE_PIN"));
+    obj_set(&g_aug, "double_pin_solution", 'i', (void *)(long)g_double_pin_solution);
     g_fuzzy_flags = wetype_parse_fuzzy_flags(getenv("WETYPE_FUZZY"));
     for (size_t i = 0; i < WETYPE_FUZZY_PAIRS_COUNT; i++) {
         if (g_fuzzy_flags & WETYPE_FUZZY_PAIRS[i].flag) {
@@ -914,8 +915,15 @@ void apply_plus_config(void) {
     apply_group_sync_config();
 }
 
+/* 双拼方案：与官方 i0.m5 写入 SessionConfig.InputAugmenter.double_pin_solution 一致。 */
+void apply_double_pin_config(void) {
+    if (g_double_pin_solution < 0 || g_double_pin_solution > 7) g_double_pin_solution = 0;
+    obj_set(&g_aug, "double_pin_solution", 'i', (void *)(long)g_double_pin_solution);
+}
+
 /* 辅助输入配置：对齐微信 i0.i5 / N2 / h1（模糊拼音、英文纠错、输入后联想）。 */
 void apply_aux_config(void) {
+    apply_double_pin_config();
     for (size_t i = 0; i < WETYPE_FUZZY_PAIRS_COUNT; i++) {
         obj_set(&g_aug, WETYPE_FUZZY_PAIRS[i].field, 'z',
                 (void *)(long)((g_fuzzy_flags & WETYPE_FUZZY_PAIRS[i].flag) != 0));

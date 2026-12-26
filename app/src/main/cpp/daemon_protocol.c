@@ -694,6 +694,15 @@ void run_daemon(void *h, long sid) {
             proto_printf("OK\n"); fflush(NULL);
             continue;
         }
+        if (!strncmp(line, "DP ", 3)) {   /* 26 键双拼方案：0 全拼 / 1 搜狗 / 2 微软 / 3 小鹤 / 4 加加 / 5 自然码 / 6 紫光 / 7 智能 ABC */
+            int solution = atoi(line + 3);
+            if (solution < 0 || solution > 7) solution = 0;
+            g_double_pin_solution = solution;
+            apply_double_pin_config();
+            fprintf(stderr, "[daemon] double_pin_solution=%d\n", g_double_pin_solution);
+            proto_printf("OK\n"); fflush(NULL);
+            continue;
+        }
         if (!strncmp(line, "HOST ", 5)) {   /* 宿主 UI 状态：customPhrase requestAi customEmoji altKb hwKb largeScreen */
             int cp = 0, ra = 0, ce = 0, ak = 0, hk = 0, ls = 0;
             if (sscanf(line + 5, "%d %d %d %d %d %d",

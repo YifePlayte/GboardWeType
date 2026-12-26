@@ -82,6 +82,9 @@ internal object WeTypeKeyRouter {
         if (code == KeyEvent.KEYCODE_APOSTROPHE && hasComposition) {
             return WeTypeKeyCommand.AppendSeparator
         }
+        if (code == KeyEvent.KEYCODE_SEMICOLON && hasComposition) {
+            return WeTypeKeyCommand.AppendKey(softKey)
+        }
         return null
     }
 }

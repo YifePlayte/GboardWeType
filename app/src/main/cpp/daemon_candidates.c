@@ -103,7 +103,7 @@ static int cover_from_internal(int cover, const char *internal, size_t total_let
     int letters = 0;
     for (int i = 0; i < cover; i++) {
         char c = internal[i];
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) letters++;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == ';') letters++;
     }
     if (letters > (int)total_letters) letters = (int)total_letters;
     return letters;
@@ -718,7 +718,7 @@ static void apply_pending_pinyin(char (*pinyin)[256], int n, const char *first_t
         size_t pn = 0;
         for (char *q = pend; *q && pn + 1 < sizeof plain; q++) {
             char c = *q;
-            if (c >= 'a' && c <= 'z') plain[pn++] = c;
+            if ((c >= 'a' && c <= 'z') || c == ';') plain[pn++] = c;
             else if (c >= 'A' && c <= 'Z') plain[pn++] = (char)(c + 32);
         }
         plain[pn] = 0;
@@ -728,7 +728,7 @@ static void apply_pending_pinyin(char (*pinyin)[256], int n, const char *first_t
             int sep = 0;
             for (const unsigned char *q = (const unsigned char *)pend; *q; q++) {
                 if (*q >= 0x80) continue;
-                if ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z')) {
+                if ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || *q == ';') {
                     if (sep && cn && cn + 1 < sizeof clean) clean[cn++] = ' ';
                     sep = 0;
                     if (cn + 1 < sizeof clean) clean[cn++] = (char)*q;
@@ -1028,7 +1028,7 @@ int daemon_append_cloud_input(void *sym_cg, void *sym_dci,
     size_t total_letters = 0;
     for (const char *p = want_input; *p; p++) {
         if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
-            (*p >= '0' && *p <= '9'))
+            (*p >= '0' && *p <= '9') || *p == ';')
             total_letters++;
     }
     if (total_letters == 0) total_letters = strlen(want_input);

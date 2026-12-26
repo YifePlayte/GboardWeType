@@ -170,6 +170,9 @@ interface PinyinEngine {
 
     fun setKeyboardType(t9: Boolean)
 
+    /** Updates the 26-key double-pinyin scheme (0 = full pinyin, 1..7 = schemes). */
+    fun setDoublePinSolution(solution: Int) {}
+
     /**
      * Host UI state mirroring WeType's g2/分页 predicates:
      * custom phrase edit active (t.a.u), request-AI active (ai.h.a.x),

@@ -1,6 +1,7 @@
 package io.github.yifeplayte.weboard.hook.hooks.singlepackage.gboard
 
 import android.inputmethodservice.InputMethodService
+import io.github.yifeplayte.weboard.engine.DoublePinConfig
 import io.github.yifeplayte.weboard.engine.FuzzyPinyinConfig
 import io.github.yifeplayte.weboard.engine.PinyinEngine
 import io.github.yifeplayte.weboard.hook.utils.XSharedPreferences
@@ -40,6 +41,9 @@ internal object WeTypeEngineConfig {
             fuzzyFlags = fuzzyMask,
             englishAutocorrect = XSharedPreferences.getBoolean(ENGLISH_AUTOCORRECT_SWITCH, true),
             association = XSharedPreferences.getBoolean(ASSOCIATION_SWITCH, true),
+        )
+        daemon.setDoublePinSolution(
+            DoublePinConfig.normalize(XSharedPreferences.getInt(DoublePinConfig.KEY, 0))
         )
         val config = runCatching { imeService?.resources?.configuration }.getOrNull()
         // WeType hardware.i.b() 初始为 false，仅当真实实体键盘按键事件进入

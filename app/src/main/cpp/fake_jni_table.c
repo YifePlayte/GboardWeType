@@ -241,7 +241,9 @@ static void bind_pending_inputs(void *val) {
         unsigned char uc = (unsigned char)*p;
         char c = (char)uc;
         if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
-        if (c >= 'a' && c <= 'z' && nl + 1 < sizeof g_pi_last) g_pi_last[nl++] = c;
+        if ((c >= 'a' && c <= 'z') || c == ';') {
+            if (nl + 1 < sizeof g_pi_last) g_pi_last[nl++] = c;
+        }
         if (uc < 0x80 && nc + 1 < sizeof g_pi_cov) g_pi_cov[nc++] = (char)uc;
     }
     g_pi_last[nl] = 0;

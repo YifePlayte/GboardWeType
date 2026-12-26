@@ -94,6 +94,8 @@ extern int g_smart_spelling;
 extern int g_spelling_correct;
 extern int g_tac_reason;
 extern void apply_aux_config(void);
+extern void apply_double_pin_config(void);
+extern int g_double_pin_solution;
 extern void apply_group_sync_config(void);
 extern void apply_plus_config(void);
 extern void apply_session_host_flags(void);

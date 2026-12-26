@@ -4,6 +4,9 @@ internal data class ShellSegment(val word: String, val raw: String, val fed: Str
 
 /** Pure composition-buffer formatting helpers used by [WeTypeKernel]. */
 internal object WeTypeShellFormatter {
+    /** 26-key fed char: letters plus the `;` final used by some double-pinyin schemes. */
+    fun isKeyChar(ch: Char): Boolean = ch in 'a'..'z' || ch == ';'
+
     /** Pending pinyin (or T9 prediction) of the uncommitted part. */
     fun pendingDisplay(rawBuffer: String, pinyin: String?, t9: Boolean): String {
         val pinyinValue = pinyin?.takeIf { it.isNotBlank() } ?: return rawBuffer
@@ -12,7 +15,7 @@ internal object WeTypeShellFormatter {
         } else {
             // 26 键仅当引擎拼音与输入字母一致时采用引擎音节空格；
             // 纠错/提示改写不一致时仍显示原始输入。
-            if (pinyinValue.replace(" ", "") != rawBuffer.filter { it in 'a'..'z' }) {
+            if (pinyinValue.replace(" ", "") != rawBuffer.filter(::isKeyChar)) {
                 return rawBuffer
             }
             pinyinValue
@@ -49,7 +52,7 @@ internal object WeTypeShellFormatter {
             }
             skipSpace = false
             out.append(ch)
-            if (ch in 'a'..'z' || ch in 'A'..'Z') {
+            if (ch in 'a'..'z' || ch in 'A'..'Z' || ch == ';') {
                 letters++
                 var inserted = false
                 while (sepIndex < sepPositions.size && sepPositions[sepIndex] == letters) {
@@ -88,7 +91,7 @@ internal object WeTypeShellFormatter {
         val out = StringBuilder(rawBuffer.length + newFed.length)
         var idx = 0
         for (ch in rawBuffer) {
-            if (ch in 'a'..'z') {
+            if (isKeyChar(ch)) {
                 if (idx < newFed.length) out.append(newFed[idx++])
             } else {
                 out.append(ch)
@@ -103,7 +106,7 @@ internal object WeTypeShellFormatter {
         val out = StringBuilder(rawBuffer.length)
         var seen = 0
         for (ch in rawBuffer) {
-            val fed = if (t9) ch.isDigit() else ch in 'a'..'z'
+            val fed = if (t9) ch.isDigit() else isKeyChar(ch)
             if (fed && seen < cover) {
                 seen++
                 continue
@@ -119,7 +122,7 @@ internal object WeTypeShellFormatter {
         var seen = 0
         for (ch in rawBuffer) {
             if (seen >= cover) break
-            val fed = if (t9) ch.isDigit() else ch in 'a'..'z'
+            val fed = if (t9) ch.isDigit() else isKeyChar(ch)
             if (fed) seen++
             out.append(ch)
         }
@@ -127,5 +130,5 @@ internal object WeTypeShellFormatter {
     }
 
     fun normalize(value: String): String =
-        value.lowercase().filter { it in 'a'..'z' }
+        value.lowercase().filter(::isKeyChar)
 }

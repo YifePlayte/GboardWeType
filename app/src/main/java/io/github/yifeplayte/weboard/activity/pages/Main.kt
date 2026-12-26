@@ -39,6 +39,7 @@ enum class CloudPage {
     AUX_INPUT,
     ENGINE,
     FUZZY_PINYIN,
+    DOUBLE_PIN,
     ABOUT,
 }
 
@@ -139,6 +140,7 @@ fun Main() {
                             onImportedChanged = { engineImported.value = it },
                         )
                         CloudPage.FUZZY_PINYIN -> FuzzyPinyinPage(onBack = pop)
+                        CloudPage.DOUBLE_PIN -> DoublePinPage(onBack = pop)
                         CloudPage.ABOUT -> AboutPage(onBack = pop)
                     }
                 }

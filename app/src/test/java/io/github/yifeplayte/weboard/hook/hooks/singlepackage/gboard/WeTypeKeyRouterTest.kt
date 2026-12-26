@@ -72,6 +72,11 @@ class WeTypeKeyRouterTest {
             WeTypeKeyRouter.route(key(KeyEvent.KEYCODE_APOSTROPHE), actions, hasComposition = true),
         )
         assertNull(WeTypeKeyRouter.route(key(KeyEvent.KEYCODE_APOSTROPHE), actions, hasComposition = false))
+        assertTrue(
+            WeTypeKeyRouter.route(key(KeyEvent.KEYCODE_SEMICOLON, ";"), actions, hasComposition = true)
+                is WeTypeKeyCommand.AppendKey
+        )
+        assertNull(WeTypeKeyRouter.route(key(KeyEvent.KEYCODE_SEMICOLON, ";"), actions, hasComposition = false))
     }
 
     @Test

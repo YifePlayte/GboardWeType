@@ -12,6 +12,7 @@ import io.github.yifeplayte.weboard.hook.utils.Log
 import io.github.yifeplayte.weboard.hook.utils.ModuleApk
 import io.github.yifeplayte.weboard.hook.utils.XSharedPreferences
 import io.github.yifeplayte.weboard.engine.EngineDaemon
+import io.github.yifeplayte.weboard.engine.DoublePinConfig
 import io.github.yifeplayte.weboard.engine.EngineGuest
 import io.github.yifeplayte.weboard.engine.EngineGuestSync
 import io.github.yifeplayte.weboard.engine.PinyinEngine
@@ -225,6 +226,9 @@ object WeTypeKernel : BaseHook() {
                 uin = uin,
                 identityJson = identityJson,
                 logEnabled = XSharedPreferences.getBoolean(ENGINE_LOG_SWITCH, false),
+                doublePinSolution = DoublePinConfig.normalize(
+                    XSharedPreferences.getInt(DoublePinConfig.KEY, 0)
+                ),
                 prepareImportedApk = {
                     check(EngineGuestSync.copyApkFromModule(context, baseDir)) {
                         "failed to pull imported engine APK from module"
