@@ -125,6 +125,36 @@ class EngineDaemon(
         parseBatch(line)
     }
 
+    override fun inputAsync(keys: String, t9: Boolean): Boolean = if (starting) false else synchronized(lock) {
+        if (starting || !isReady) return@synchronized false
+        val normalized = if (t9) {
+            keys.filter { it in '2'..'9' }
+        } else {
+            keys.filter { it in 'a'..'z' }
+        }
+        if (normalized.isEmpty()) return@synchronized false
+        try {
+            // BI/TI are fire-and-forget: the daemon feeds the engine and
+            // returns without waiting for candidates. The registered candidate
+            // callback pushes the resulting event asynchronously.
+            NativeEngine.send((if (t9) "TI " else "BI ") + normalized)
+            true
+        } catch (t: Throwable) {
+            lastError = "engine async input failed: ${t.message}"
+            EngineLog.w("WeType async input failed", t)
+            false
+        }
+    }
+
+    override fun awaitCandidates(input: String, t9: Boolean): EngineBatch? = synchronized(lock) {
+        if (!isReady || input.isEmpty()) return null
+        val normalized = if (t9) input.filter { it in '2'..'9' } else input.filter { it in 'a'..'z' }
+        if (normalized.isEmpty()) return null
+        val line = command("EW ${if (t9) 1 else 0} $normalized") ?: return null
+        if (line == "UNCHANGED") return null
+        parseBatch(line)
+    }
+
     /**
      * Pulls the next [count] candidates from the engine iterator (native
      * `MORE <n>`), matching WeChat's incremental `fetchMoreCandidateList`.

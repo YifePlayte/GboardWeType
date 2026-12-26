@@ -194,55 +194,68 @@ int is_jobj(const void *p) {
  * 官方客户端 e1.h 从各子类的可见字段拼组合串：PendingSelectedText.text、
  * PendingExactlyMatch.match、PendingDeletion.deleted、PendingReplacement.from、
  * PendingExchange.left（PendingSeparator/InternalCursor 无文本）。
- * 这里在引擎线程里累积完整可见文本，写 newIterator 时与该 iterator 绑定：
- * 字母子序列用于严格匹配已送按键，完整文本用于换算 cover_input_len。 */
+ *
+ * 这里直接读取 pendingInputs 数组里的完整条目，而不是在 SetObjectField
+ * 回调中跨事件累积：引擎可能复用对象或穿插云结果事件，累积缓冲会残留
+ * 上一轮输入，导致 PendingInput 变成 "旧输入+新输入" 并让 daemon 误判
+ * 不是当前事件后死等 2.5 秒。数组在 pendingInputs 赋值时已经构建完毕。 */
+static const char *pending_item_field(const char *cls) {
+    if (!cls) return NULL;
+    if (strstr(cls, "PendingSelectedText")) return "text";
+    if (strstr(cls, "PendingExactlyMatch")) return "match";
+    if (strstr(cls, "PendingDeletion")) return "deleted";
+    if (strstr(cls, "PendingReplacement")) return "from";
+    if (strstr(cls, "PendingExchange")) return "left";
+    if (strstr(cls, "PendingSeparator")) return "text";
+    return NULL;
+}
+
+static void bind_pending_inputs(void *val) {
+    char acc[512];
+    size_t n = 0;
+    acc[0] = 0;
+    if (val && !is_jobj(val)) {
+        JArr *pa = (JArr *)val;
+        if (pa->elem && pa->len > 0 && pa->len <= 128) {
+            for (long k = 0; k < pa->len && k < 64; k++) {
+                JObj *pi = (JObj *)pa->elem[k];
+                if (!pi || !is_jobj(pi)) continue;
+                const char *field = pending_item_field(pi->cls);
+                if (!field) continue;
+                JField *ff = obj_get(pi, field);
+                if (ff && ff->type == 's' && ff->val) {
+                    const char *str = (const char *)ff->val;
+                    size_t l = strlen(str);
+                    if (n + l + 1 < sizeof acc) {
+                        memcpy(acc + n, str, l);
+                        n += l;
+                        acc[n] = 0;
+                    }
+                }
+            }
+        }
+    }
+    pthread_mutex_lock(&g_cand_mu);
+    size_t nl = 0, nc = 0;
+    for (const char *p = acc; *p; p++) {
+        unsigned char uc = (unsigned char)*p;
+        char c = (char)uc;
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (c >= 'a' && c <= 'z' && nl + 1 < sizeof g_pi_last) g_pi_last[nl++] = c;
+        if (uc < 0x80 && nc + 1 < sizeof g_pi_cov) g_pi_cov[nc++] = (char)uc;
+    }
+    g_pi_last[nl] = 0;
+    g_pi_cov[nc] = 0;
+    memcpy(g_pi_vis, g_pi_cov, nc + 1);
+    g_pi_acc[0] = 0;
+    g_pi_cov[0] = 0;
+    g_pi_have = 1;
+    pthread_mutex_unlock(&g_cand_mu);
+}
+
 static void pending_input_field(JObj *obj, const char *name, void *val) {
     if (!obj || !obj->cls) return;
-    if (!strcmp(name, "pendingInputs")) {
-        pthread_mutex_lock(&g_cand_mu);
-        memcpy(g_pi_vis, g_pi_cov, sizeof g_pi_vis);
-        size_t n = 0;
-        for (const char *p = g_pi_acc; *p && n + 1 < sizeof g_pi_last; ++p) {
-            char c = *p;
-            if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
-            if (c >= 'a' && c <= 'z') g_pi_last[n++] = c;
-        }
-        g_pi_last[n] = 0;
-        g_pi_acc[0] = 0;
-        g_pi_cov[0] = 0;
-        g_pi_have = 1;
-        pthread_mutex_unlock(&g_cand_mu);
-        return;
-    }
-    const char *want = NULL;
-    if (strstr(obj->cls, "PendingSelectedText")) want = "text";
-    else if (strstr(obj->cls, "PendingExactlyMatch")) want = "match";
-    else if (strstr(obj->cls, "PendingDeletion")) want = "deleted";
-    else if (strstr(obj->cls, "PendingReplacement")) want = "from";
-    else if (strstr(obj->cls, "PendingExchange")) want = "left";
-    else if (strstr(obj->cls, "PendingSeparator")) want = "text";
-    if (!want || strcmp(name, want)) return;
-    JField *sf = is_jobj(val) ? obj_get((JObj *)val, ".str") : NULL;
-    if (!sf || !sf->val) return;
-    const char *str = (const char *)sf->val;
-    pthread_mutex_lock(&g_cand_mu);
-    size_t n = strlen(g_pi_acc);
-    for (const char *p = str; *p && n + 1 < sizeof g_pi_acc; ++p)
-        g_pi_acc[n++] = *p;
-    g_pi_acc[n] = 0;
-    /* cover_input_len 以未转换输入的字符坐标为基准：已选中的中文段不参与
-     * 坐标，hint 产生的拼音选中文本（如 "ni'"）仍属于输入坐标。注意有
-     * syllable hint 时选词后引擎会把已转换中文与剩余待选拼音合并进同一个
-     * PendingSelectedText（如 "测试yi'x"），因此这里按字符过滤非 ASCII，
-     * 不能因字符串含中文就整段丢弃（否则 g_pi_cov 为空，cover 退化成全部
-     * 剩余字母，短选「一」会吞掉后面的「x」）。 */
-    size_t m = strlen(g_pi_cov);
-    for (const unsigned char *p = (const unsigned char *)str; *p && m + 1 < sizeof g_pi_cov; ++p) {
-        if (*p >= 0x80) continue;
-        g_pi_cov[m++] = (char)*p;
-    }
-    g_pi_cov[m] = 0;
-    pthread_mutex_unlock(&g_cand_mu);
+    if (!strcmp(name, "pendingInputs")) bind_pending_inputs(val);
 }
 static void F_SetObjectField(void *env, void *obj, JIDToken *id, void *val) {
     LOG("SetObjectField(%s.%s)\n", is_jobj(obj) ? ((JObj *)obj)->cls : "?", id ? id->name : "?");

@@ -320,13 +320,15 @@ void run_daemon(void *h, long sid) {
             fflush(NULL);
             continue;
         }
-        /* EV <mode> <input>：取队列中匹配的候选事件（事件推送后的同步读取，不等待）。 */
+        /* EV <mode> <input>：取队列中匹配的候选事件（事件推送后的同步读取，不等待）。
+         * 与旧同步逐键 B/T 一致只取首页，保留 iterator 供分页/云端合并，
+         * 不能全量拉取（4.0.5 下会一次构建上千候选并拖慢输入/刷屏日志）。 */
         if (!strncmp(line, "EV ", 3)) {
             int mode = line[3] - '0';
             if (mode < 0 || mode > 2) mode = 0;
             const char *want = (strlen(line) > 5) ? line + 5 : "";
             long it = daemon_take_queued(want, mode, sym_dci);
-            int got = it ? daemon_fetch_cands_local(sym_cg, sym_dci, it, strlen(want), 0) : -1;
+            int got = it ? daemon_fetch_cands_local(sym_cg, sym_dci, it, strlen(want), 1) : -1;
             if (got > 0) daemon_reply_cands(got, spans);
             else proto_printf("UNCHANGED\n");
             fflush(NULL);
@@ -359,6 +361,54 @@ void run_daemon(void *h, long sid) {
             fprintf(stderr, "[daemon] drop_last candidates=%d found=%d input=\"%s\"\n",
                     got, pfound, it ? g_last_input : "");
             daemon_reply_cands(got, spans);
+            continue;
+        }
+        /* EW <mode> <input>：提交/选择前的屏障，等待匹配的候选事件（仅 800ms 兜底）。
+         * 普通逐键输入走异步 BI/TI，不会用到这里的等待。 */
+        if (!strncmp(line, "EW ", 3)) {
+            int mode = line[3] - '0';
+            if (mode < 0 || mode > 2) mode = 0;
+            const char *want = (strlen(line) > 5) ? line + 5 : "";
+            long it = daemon_wait_queued(want, mode, 800, sym_dci);
+            int got = it ? daemon_fetch_cands_local(sym_cg, sym_dci, it, strlen(want), 1) : -1;
+            fprintf(stderr, "[daemon] await input=\"%s\" mode=%d found=%d candidates=%d\n",
+                    want, mode, it != 0, got);
+            if (got > 0) daemon_reply_cands(got, spans);
+            else proto_printf("UNCHANGED\n");
+            fflush(NULL);
+            continue;
+        }
+        /* BI/TI：异步送键，只喂引擎，不等待候选、不写协议回复。
+         * 候选事件由 probe_listener 推送到宿主线程，再由 EV 读取。 */
+        if (!strncmp(line, "BI ", 3) || !strncmp(line, "TI ", 3)) {
+            int is_t9 = line[0] == 'T';
+            const char *keys = line + 3;
+            if (!sid || !*keys) continue;
+            clear_syllables();
+            t9_mode = is_t9 ? 1 : 0;
+            daemon_drop_events(sym_dci);
+            daemon_drop_cloud_events(sym_dci);
+            reg_sweep();
+            for (const char *p = keys; *p; ++p) {
+                if (is_t9) {
+                    const char *grp = t9_group(*p);
+                    if (!grp) continue;
+                    daemon_key(sym_pi, sid, 'd', grp);
+                    daemon_key(sym_pi, sid, 'u', grp);
+                } else {
+                    char key[2] = {*p, '\0'};
+                    daemon_key(sym_pi, sid, 'd', key);
+                    daemon_key(sym_pi, sid, 'u', key);
+                }
+                if (sent_known && sent_n + 1 < sizeof sent) {
+                    sent[sent_n++] = *p;
+                    sent[sent_n] = 0;
+                } else {
+                    sent_known = 0;
+                }
+            }
+            fprintf(stderr, "[daemon] async %s input chars=%zu sent=\"%s\"\n",
+                    is_t9 ? "t9" : "letter", strlen(keys), sent);
             continue;
         }
         if ((line[0] == 'L' || line[0] == 'B') && line[1] == ' ') {
@@ -402,6 +452,11 @@ void run_daemon(void *h, long sid) {
             } else {
                 int found = 0;
                 it = daemon_wait_first(2500, sym_dci, &found);
+            }
+            if (it && g_last_input[0]) {
+                /* 引擎 PendingInput 是权威输入串：即使事件带旧前缀/去重后与 sent
+                 * 只有后缀关系，也把 sent 同步到真实输入，保证 cover 换算正确。 */
+                resync_sent(sent, &sent_n, &sent_known, g_last_input, t9_mode);
             }
             int got = it ? daemon_fetch_cands_local(sym_cg, sym_dci, it, sent_n, 1) : -1;
             fprintf(stderr, "[daemon] input batch chars=%zu composition_len=%zu callbacks=%lu exact=%d iterator=%#lx candidates=%d\n",

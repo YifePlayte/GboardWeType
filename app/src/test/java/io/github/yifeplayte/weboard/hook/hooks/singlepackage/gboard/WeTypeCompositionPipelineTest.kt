@@ -29,6 +29,8 @@ class WeTypeCompositionPipelineTest {
         override fun reset() {}
         override fun input(keys: String): EngineBatch? = null
         override fun inputT9(keys: String): EngineBatch? = null
+        override fun inputAsync(keys: String, t9: Boolean): Boolean = true
+        override fun awaitCandidates(input: String, t9: Boolean): EngineBatch? = null
         override fun separator(): EngineBatch? = null
         override fun dropLast(n: Int): EngineBatch? = null
         override fun select(index: Int): Boolean = true
@@ -61,6 +63,8 @@ class WeTypeCompositionPipelineTest {
         val association = AtomicReference<EngineBatch?>()
         val committed = AtomicReference<WeTypeCompositionPipeline.PendingCommit?>()
         var generation = 1
+        @Volatile
+        var prepareCount = 0
         val remainingDone = CountDownLatch(1)
         val associationDone = CountDownLatch(1)
         val committedDone = CountDownLatch(1)
@@ -82,6 +86,7 @@ class WeTypeCompositionPipelineTest {
                 committedDone.countDown()
             },
             feedExecutor = feed,
+            prepareCommit = { prepareCount++ },
         )
 
         fun close() {
@@ -146,6 +151,21 @@ class WeTypeCompositionPipelineTest {
             assertEquals(null, h.association.get())
             assertEquals("", h.committed.get()!!.word)
             assertEquals(-1, h.committed.get()!!.index)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun prepareCommitRunsBeforeCommitBlock() {
+        val h = Harness()
+        try {
+            h.pipeline.postAfterFeeds {
+                h.engine.events += "block:prepared=${h.prepareCount}"
+                h.pipeline.recordPendingCommit("", -1, null)
+            }
+            assertTrue(h.committedDone.await(2, TimeUnit.SECONDS))
+            assertEquals(listOf("block:prepared=1", "association"), h.engine.events)
         } finally {
             h.close()
         }

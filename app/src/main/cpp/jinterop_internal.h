@@ -117,6 +117,7 @@ extern long daemon_new_session(void *);
 extern void daemon_reply_cands(int, int);
 extern void daemon_reset_input_caches(void);
 extern long daemon_take_queued(const char *, int, void *);
+extern long daemon_wait_queued(const char *, int, int, void *);
 extern long daemon_wait_cand(const char *, int, void *, int *);
 extern long daemon_wait_first(int, void *, int *);
 extern char g_app_name[256];

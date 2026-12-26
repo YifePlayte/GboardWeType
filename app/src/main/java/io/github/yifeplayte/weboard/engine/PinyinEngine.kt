@@ -93,6 +93,19 @@ interface PinyinEngine {
     /** Feeds 9-key digits (the engine expands them to its key groups). */
     fun inputT9(keys: String): EngineBatch?
 
+    /**
+     * Feeds input without waiting for the candidate event. Candidate updates
+     * arrive asynchronously through the candidate event sink; callers use
+     * [awaitCandidates] when they need a barrier before commit/select.
+     */
+    fun inputAsync(keys: String, t9: Boolean = false): Boolean
+
+    /**
+     * Waits briefly for the queued candidate event matching [input] and
+     * returns its batch. Used only as a commit/select barrier, never per key.
+     */
+    fun awaitCandidates(input: String, t9: Boolean = false): EngineBatch?
+
     /** Feeds the phrase/word separator key (`'`) into the engine session. */
     fun separator(): EngineBatch?
 

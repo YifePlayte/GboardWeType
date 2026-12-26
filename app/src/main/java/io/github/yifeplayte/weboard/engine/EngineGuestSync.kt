@@ -32,7 +32,7 @@ object EngineGuestSync {
         baseDir.mkdirs()
         val target = File(baseDir, EngineGuest.APK_NAME)
         val part = File(baseDir, EngineGuest.APK_NAME + ".part")
-        val input = context.contentResolver.openInputStream(EnginePayloadProvider.apkUri())
+        val input = openProviderInput(context, EnginePayloadProvider.apkUri())
             ?: error("module engine APK unavailable")
         input.use { src ->
             part.outputStream().use { dst ->
@@ -46,9 +46,22 @@ object EngineGuestSync {
         target.isFile
     }.getOrDefault(false)
 
-    private fun readTextFromProvider(context: Context, uri: android.net.Uri): String? = runCatching {
-        context.contentResolver.openInputStream(uri)?.use { input ->
+    private fun openProviderInput(
+        context: Context,
+        uri: android.net.Uri,
+    ): java.io.InputStream? {
+        repeat(8) { attempt ->
+            val input = runCatching {
+                context.contentResolver.openInputStream(uri)
+            }.getOrNull()
+            if (input != null) return input
+            if (attempt < 7) runCatching { Thread.sleep(100L) }
+        }
+        return null
+    }
+
+    private fun readTextFromProvider(context: Context, uri: android.net.Uri): String? =
+        openProviderInput(context, uri)?.use { input ->
             input.bufferedReader().use { it.readText() }
         }
-    }.getOrNull()
 }

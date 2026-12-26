@@ -313,6 +313,40 @@ AFTER_PUNCT=$(read_input_text) || { echo "FAIL: cannot read input text after pun
 [[ "$AFTER_PUNCT" == *"，" ]] || { echo "FAIL: punctuation not appended: $AFTER_PUNCT"; exit 1; }
 echo "PASS 26-key/backspace/space/association/delete/punctuation smoke"
 
+echo "== rapid async 26-key burst (no per-key blocking)"
+ensure_26key || { echo "FAIL: could not switch Gboard to 26-key Chinese subtype"; exit 1; }
+sleep 1
+adb_cmd logcat -c
+BURST=""
+for _ in 1 2 3; do
+  for point in "855 2320" "910 1960" "740 2140" "140 2140" "1030 1960"; do
+    BURST="$BURST input tap $point; sleep 0.02;"
+  done
+done
+adb_cmd shell "$BURST sleep 1.2" >/dev/null 2>&1
+adb_cmd logcat -d -s WeBoard:* > "$UI_XML" || true
+grep -Fq "input=nihaonihaonihao" "$UI_XML" || {
+  echo "FAIL: rapid burst candidates did not converge to nihaonihaonihao"
+  tail -60 "$UI_XML"
+  exit 1
+}
+if grep -Eq "took [1-9][0-9]{3}ms|wait_cand took 2500" "$UI_XML"; then
+  echo "FAIL: rapid burst hit a blocking engine wait"
+  grep -E "took [1-9][0-9]{3}ms|wait_cand took 2500" "$UI_XML"
+  exit 1
+fi
+BEFORE_BURST=$(read_input_text) || { echo "FAIL: cannot read input text before burst commit"; exit 1; }
+adb_cmd logcat -c
+adb_cmd shell input tap 650 2490 >/dev/null
+wait_log "WeType shell committed" 10 || { echo "FAIL: rapid burst space commit missing"; adb_cmd logcat -d -s WeBoard:* | tail -40; exit 1; }
+sleep 1
+AFTER_BURST=$(read_input_text) || { echo "FAIL: cannot read input text after burst commit"; exit 1; }
+[[ "$AFTER_BURST" == "$BEFORE_BURST"* && ${#AFTER_BURST} -gt ${#BEFORE_BURST} ]] || {
+  echo "FAIL: rapid burst commit did not append text: $BEFORE_BURST -> $AFTER_BURST"
+  exit 1
+}
+echo "PASS rapid async burst"
+
 echo "== clear import and verify cleanup"
 adb_cmd shell "am force-stop $PKG; am force-stop com.android.documentsui; am start -n $PKG/.activity.MainActivity" >/dev/null
 sleep 3

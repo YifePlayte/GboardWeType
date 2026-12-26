@@ -109,6 +109,7 @@ internal class WeTypeCompositionController(
         onCommitted = { commit ->
             Log.i("WeType shell committed ${commit.word} (index=${commit.index})")
         },
+        prepareCommit = { settleBeforeCommit() },
     )
 
     fun close() {
@@ -206,6 +207,10 @@ internal class WeTypeCompositionController(
 
     fun commitSelectedInComposition(word: String, index: Int?) {
         val withComposition = shell.buffer.isNotEmpty()
+        if (withComposition && !batchMatchesFed(shell.batch, shell.fed.toString(), shell.t9)) {
+            Log.w("WeType stale candidate tap ignored word=$word")
+            return
+        }
         pipeline.postAfterFeeds {
             commitShell(withComposition, word, index)
         }
@@ -559,6 +564,7 @@ internal class WeTypeCompositionController(
         val daemon = engineProvider() ?: return
         if (shell.t9 && ch !in '2'..'9') return
         val first = shell.buffer.isEmpty()
+        val t9 = shell.t9
         val inputContext = if (first) captureInputContext(0) else null
         shell.buffer.append(ch)
         shell.fed.append(ch)
@@ -570,17 +576,20 @@ internal class WeTypeCompositionController(
             try {
                 if (first) {
                     applyEngineSwitches(daemon)
-                    daemon.setKeyboardType(shell.t9)
+                    daemon.setKeyboardType(t9)
                     daemon.reset()
                     inputContext?.let { daemon.setInputContext(it) }
                 }
-                val batch = feed(daemon, ch.toString())
-                mainHandler.post {
-                    if (gen == shell.generation.get()) {
-                        shell.batch = batch
-                        setShellComposing(shell.display())
-                        pushShellSyllables(batch)
-                        pushShellCandidates()
+                val accepted = runCatching { daemon.inputAsync(ch.toString(), t9) }.getOrDefault(false)
+                if (!accepted) {
+                    Log.w("WeType async input rejected ch=$ch")
+                    mainHandler.post {
+                        if (gen == shell.generation.get()) {
+                            shell.batch = null
+                            setShellComposing(shell.display())
+                            pushShellSyllables(null)
+                            pushShellCandidates()
+                        }
                     }
                 }
             } finally {
@@ -610,16 +619,16 @@ internal class WeTypeCompositionController(
             daemon.setKeyboardType(false)
             daemon.reset()
             inputContext?.let { daemon.setInputContext(it) }
-            var batch: EngineBatch? = null
-            for (ch in letters) {
-                batch = feed(daemon, ch.toString())
-            }
-            mainHandler.post {
-                if (gen == shell.generation.get()) {
-                    shell.batch = batch
-                    setShellComposing(shell.display())
-                    pushShellSyllables(batch)
-                    pushShellCandidates()
+            val accepted = runCatching { daemon.inputAsync(letters, false) }.getOrDefault(false)
+            if (!accepted) {
+                Log.w("WeType glide async input rejected len=${letters.length}")
+                mainHandler.post {
+                    if (gen == shell.generation.get()) {
+                        shell.batch = null
+                        setShellComposing(shell.display())
+                        pushShellSyllables(null)
+                        pushShellCandidates()
+                    }
                 }
             }
         }
@@ -724,8 +733,66 @@ internal class WeTypeCompositionController(
 
     private fun setShellComposing(text: CharSequence) = candidateHost.setComposing(text)
 
-    private fun feed(engine: PinyinEngine, text: String): EngineBatch? =
-        if (shell.t9) engine.inputT9(text) else engine.input(text)
+    private fun inputMatchesFed(input: String, fed: String, t9: Boolean): Boolean {
+        if (input.isEmpty() || fed.isEmpty()) return false
+        if (t9) {
+            val digits = WeTypeShellFormatter.t9DigitsOf(input)
+            return digits == fed || (digits.length > fed.length && digits.endsWith(fed))
+        }
+        return input == fed || (input.length > fed.length && input.endsWith(fed))
+    }
+
+    private fun batchMatchesFed(batch: EngineBatch?, fed: String, t9: Boolean): Boolean {
+        val input = batch?.input?.trim().orEmpty()
+        if (input.isEmpty() || fed.isEmpty()) return false
+        if (t9) return WeTypeShellFormatter.t9DigitsOf(input) == fed
+        return inputMatchesFed(input, fed, false)
+    }
+
+    /**
+     * Runs on the feed thread after all queued key feeds and before a commit
+     * or candidate selection. Normal input is asynchronous, so the latest
+     * candidate event may still be in flight; wait for it only here so commits
+     * always use the batch for the current fed input.
+     */
+    private fun settleBeforeCommit() {
+        val daemon = engineProvider() ?: return
+        if (!daemon.isReady) return
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var gen = 0
+        var fed = ""
+        var t9 = false
+        var hasInput = false
+        var upToDate = true
+        mainHandler.post {
+            try {
+                gen = shell.generation.get()
+                fed = shell.fed.toString()
+                t9 = shell.t9
+                hasInput = shell.buffer.isNotEmpty()
+                upToDate = !hasInput || batchMatchesFed(shell.batch, fed, t9)
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (!latch.await(1, java.util.concurrent.TimeUnit.SECONDS)) return
+        if (!hasInput || upToDate) return
+        val batch = runCatching { daemon.awaitCandidates(fed, t9) }.getOrNull() ?: return
+        val applied = java.util.concurrent.CountDownLatch(1)
+        mainHandler.post {
+            try {
+                if (gen == shell.generation.get() && shell.fed.toString() == fed) {
+                    shell.batch = batch
+                    setShellComposing(shell.display())
+                    pushShellSyllables(batch)
+                    pushShellCandidates()
+                }
+            } finally {
+                applied.countDown()
+            }
+        }
+        applied.await(1, java.util.concurrent.TimeUnit.SECONDS)
+    }
 
     private fun pushShellCandidates() {
         val batch = shell.batch ?: return
@@ -990,7 +1057,7 @@ internal class WeTypeCompositionController(
     fun onEngineCandidateEvent(input: String, known: Boolean) {
         val shellInput = shell.fed.toString()
         if (shellInput.isNotEmpty()) {
-            if (known && !shell.t9 && input != shellInput) return
+            if (known && !inputMatchesFed(input, shellInput, shell.t9)) return
             val gen = shell.generation.get()
             val daemon = engineProvider() ?: return
             pipeline.submitFeed {
@@ -1075,7 +1142,13 @@ internal class WeTypeCompositionController(
         val daemon = engineProvider() ?: return
         val input = shell.fed.toString()
         if (input.isEmpty()) return
-        val expected = shell.batch?.input?.takeIf { it.isNotBlank() } ?: input
+        val expected = if (shell.t9) {
+            val batchInput = shell.batch?.input?.takeIf { it.isNotBlank() } ?: return
+            if (!batchMatchesFed(shell.batch, input, true)) return
+            batchInput
+        } else {
+            input
+        }
         val gen = shell.generation.get()
         pipeline.submitFeed {
             if (gen != shell.generation.get() || shell.fed.toString() != input) return@submitFeed

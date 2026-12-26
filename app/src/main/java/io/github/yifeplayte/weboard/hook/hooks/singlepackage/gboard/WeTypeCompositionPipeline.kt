@@ -26,6 +26,8 @@ internal class WeTypeCompositionPipeline(
     private val feedExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "WeBoardFeed").apply { isDaemon = true }
     },
+    /** Runs on the feed thread after all queued key feeds, before a commit/select. */
+    private val prepareCommit: () -> Unit = {},
 ) {
     data class PendingCommit(val word: String, val index: Int)
 
@@ -74,6 +76,9 @@ internal class WeTypeCompositionPipeline(
     fun postAfterFeeds(block: () -> Unit) {
         pendingCommits.incrementAndGet()
         feedExecutor.execute {
+            // Async key input may still be waiting for its candidate callback.
+            // Settle the latest batch before the commit/select plan is built.
+            runCatching { prepareCommit() }
             pendingCommit = null
             val latch = CountDownLatch(1)
             mainExecutor.execute {

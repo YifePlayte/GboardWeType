@@ -1125,6 +1125,13 @@ long mono_ms(void) {
  * 的迟到事件释放并继续等，不靠静默窗猜测纠错是否改写输入。
  * expected 必须非空；联想/选词后等无输入串场景用 daemon_wait_first，
  * 调用前已 drop 旧事件，事件按 sid 归属当前会话。 */
+static int input_suffix_either(const char *a, const char *b) {
+    if (!a || !b || !*a || !*b) return 0;
+    size_t la = strlen(a), lb = strlen(b);
+    if (la <= lb) return strcmp(b + (lb - la), a) == 0;
+    return strcmp(a + (la - lb), b) == 0;
+}
+
 long daemon_wait_cand(const char *expected, int timeout_ms,
                              void *sym_dci, int *exact) {
     const long t0 = mono_ms();
@@ -1147,7 +1154,8 @@ long daemon_wait_cand(const char *expected, int timeout_ms,
                 memcpy(g_fetch_internal, evs[i].internal, sizeof g_fetch_internal);
                 set_last_input(evs[i].known ? evs[i].input : "");
                 *exact = evs[i].known &&
-                         ((!strcmp(evs[i].input, expected)) ||
+                         (input_suffix_either(expected, evs[i].input) ||
+                          (!strcmp(evs[i].input, expected)) ||
                           t9_input_matches(evs[i].input));
                 if (!*exact)
                     fprintf(stderr, "[daemon] candidate event input=\"%s\" known=%d sent=\"%s\" (not current)\n",
@@ -1232,8 +1240,22 @@ void resync_sent(char *sent, size_t *sent_n, int *sent_known,
     *sent_known = 1;
 }
 
+/* 事件输入串是否对应当前已送按键。26 键允许事件带回带旧前缀的
+ * PendingInput（前缀必须完整、末尾等于当前输入），T9 仍按按键组匹配。 */
+static int event_matches_input(const CandEvent *ev, const char *want, int mode) {
+    if (!ev || ev->sid != g_active_sid) return 0;
+    if (mode == 2) return 1;
+    if (!ev->known) return 0;
+    if (mode == 1)
+        return want && want[0] && t9_pattern_matches(want, ev->input);
+    size_t wl = want ? strlen(want) : 0;
+    size_t il = strlen(ev->input);
+    if (wl == 0 || il < wl) return 0;
+    return strcmp(ev->input + (il - wl), want) == 0;
+}
+
 /* 取队列中与 want 匹配的最新候选事件（不等待）。
- * mode 0 = 输入串精确匹配；1 = T9 按键组匹配；2 = 任取当前会话最新事件。 */
+ * mode 0 = 输入串精确/后缀匹配；1 = T9 按键组匹配；2 = 任取当前会话最新事件。 */
 long daemon_take_queued(const char *want, int mode, void *sym_dci) {
     CandEvent evs[CAND_QUEUE];
     pthread_mutex_lock(&g_cand_mu);
@@ -1241,16 +1263,10 @@ long daemon_take_queued(const char *want, int mode, void *sym_dci) {
     pthread_mutex_unlock(&g_cand_mu);
     long chosen = 0;
     for (int i = 0; i < n; i++) {
-        if (evs[i].sid != g_active_sid) { daemon_free_it(sym_dci, evs[i].it); continue; }
-        int match;
-        if (mode == 2) match = 1;
-        else if (mode == 1)
-            match = evs[i].known &&
-                    ((want[0] && !strcmp(evs[i].input, want)) ||
-                     t9_pattern_matches(want, evs[i].input));
-        else
-            match = evs[i].known && want[0] && !strcmp(evs[i].input, want);
-        if (!match) { daemon_free_it(sym_dci, evs[i].it); continue; }
+        if (!event_matches_input(&evs[i], want, mode)) {
+            daemon_free_it(sym_dci, evs[i].it);
+            continue;
+        }
         if (chosen) daemon_free_it(sym_dci, chosen);
         chosen = evs[i].it;
         g_local_cand_type = evs[i].type;
@@ -1259,6 +1275,47 @@ long daemon_take_queued(const char *want, int mode, void *sym_dci) {
         set_last_input(evs[i].known ? evs[i].input : "");
     }
     return chosen;
+}
+
+/* 等待队列中出现与输入匹配的候选事件；仅用于提交/选择前的屏障，不用于逐键输入。 */
+long daemon_wait_queued(const char *want, int mode, int timeout_ms, void *sym_dci) {
+    const long t0 = mono_ms();
+    long chosen = 0;
+    pthread_mutex_lock(&g_cand_mu);
+    for (;;) {
+        if (g_cand_qn) {
+            CandEvent evs[CAND_QUEUE];
+            int n = cand_queue_take_all_locked(g_cand_q, &g_cand_qn, evs, CAND_QUEUE);
+            pthread_mutex_unlock(&g_cand_mu);
+            for (int i = 0; i < n; i++) {
+                if (!event_matches_input(&evs[i], want, mode)) {
+                    daemon_free_it(sym_dci, evs[i].it);
+                    continue;
+                }
+                if (chosen) daemon_free_it(sym_dci, chosen);
+                chosen = evs[i].it;
+                g_local_cand_type = evs[i].type;
+                g_native_version = evs[i].version;
+                memcpy(g_fetch_internal, evs[i].internal, sizeof g_fetch_internal);
+                set_last_input(evs[i].known ? evs[i].input : "");
+            }
+            if (chosen) return chosen;
+            pthread_mutex_lock(&g_cand_mu);
+            continue;
+        }
+        long now = mono_ms();
+        if (now >= t0 + timeout_ms) {
+            pthread_mutex_unlock(&g_cand_mu);
+            return 0;
+        }
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        long wait = t0 + timeout_ms - now;
+        ts.tv_sec += wait / 1000;
+        ts.tv_nsec += (wait % 1000) * 1000000L;
+        if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+        pthread_cond_timedwait(&g_cand_cv, &g_cand_mu, &ts);
+    }
 }
 
 /* 输入一个键：op='d'/'u' */
