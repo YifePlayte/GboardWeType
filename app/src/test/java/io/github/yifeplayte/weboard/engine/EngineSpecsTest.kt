@@ -6,13 +6,13 @@ import org.junit.Test
 
 class EngineSpecsTest {
     @Test
-    fun requiredIsSupported402() {
+    fun requiredIsSupported405() {
         val required = EngineSpecs.REQUIRED
-        assertEquals("4.0.2", required.version)
+        assertEquals("4.0.5", required.version)
         assertEquals(60201, required.versionCode)
         assertEquals(
             required,
-            EngineSpecs.bySha256("1A8A1F01A50A99C3C4140634E057855B655F0A8F896A071E6487F979E15093BB"),
+            EngineSpecs.bySha256("24F6F70D48AA6C5075378034F1D472BFEDE89124502C3E31643A7B416C0C0546"),
         )
     }
 

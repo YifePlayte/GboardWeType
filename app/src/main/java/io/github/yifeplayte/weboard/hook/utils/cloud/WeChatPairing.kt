@@ -87,7 +87,7 @@ object WeChatPairing {
      * field 2 of `PushClipboardMsg`.
      *
      * [extraInfo] (field 8) is parsed for protocol completeness but currently
-     * ignored; official 4.0.2 image messages use [CLIPBOARD_TYPE_IMAGE_COS].
+     * ignored; official 4.0.5 image messages use [CLIPBOARD_TYPE_IMAGE_COS].
      * Legacy [CLIPBOARD_TYPE_IMAGE_ORI] (type 5) is intentionally ignored by
      * the sync layer because its payload format is not supported.
      */
@@ -231,7 +231,7 @@ object WeChatPairing {
     fun pair(code: String, deviceName: String, existingIdentity: String? = null): Result =
         WeChatIdentityManager.pair(code, deviceName, existingIdentity)
 
-    /** Upgrades a legacy identity to the unified 4.0.2 identity. */
+    /** Upgrades a legacy identity to the unified 4.0.5 identity. */
     fun ensureUnifiedIdentity(identityJson: String, deviceName: String): String =
         WeChatIdentityManager.ensureUnifiedIdentity(identityJson, deviceName)
 

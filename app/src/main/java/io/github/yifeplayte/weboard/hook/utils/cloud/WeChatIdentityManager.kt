@@ -92,7 +92,7 @@ internal object WeChatIdentityManager {
     }
 
     /**
-     * Upgrades a pre-4.0.2 pairing identity to the single unified identity
+     * Upgrades a legacy pairing identity to the single unified identity
      * used by both this API client and the native `libime_net` login.
      */
     fun ensureUnifiedIdentity(identityJson: String, deviceName: String): String {

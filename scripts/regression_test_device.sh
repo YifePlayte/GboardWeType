@@ -200,10 +200,17 @@ fi
 
 echo "== import official WeType APK through module UI"
 ui_tap_text "选择官方微信输入法 APK" || ui_tap_text "导入官方微信输入法 APK 后运行" || { echo "FAIL: import entry missing"; exit 1; }
+if ! wait_text "wetype.apk" 5; then
+  # DocumentsUI may open on Recents without indexing freshly pushed files.
+  ui_tap_text "显示根目录" || { echo "FAIL: file picker drawer missing"; exit 1; }
+  sleep 1
+  ui_tap_text "下载" || { echo "FAIL: Downloads shortcut missing"; exit 1; }
+  sleep 1
+fi
 wait_text "wetype.apk" 15 || { echo "FAIL: file picker did not show wetype.apk"; exit 1; }
 ui_tap_text "wetype.apk" || { echo "FAIL: cannot select wetype.apk"; exit 1; }
 sleep 30
-wait_text "已导入 4.0.2" 20 || ui_has "导入成功" || { echo "FAIL: import not confirmed"; exit 1; }
+wait_text "已导入 4.0.5" 20 || ui_has "导入成功" || { echo "FAIL: import not confirmed"; exit 1; }
 echo "PASS import"
 
 echo "== restart Gboard and verify in-process engine startup"

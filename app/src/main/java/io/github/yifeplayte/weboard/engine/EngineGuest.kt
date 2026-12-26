@@ -13,7 +13,7 @@ object EngineGuest {
     const val STATUS_NAME = "runtime-status.json"
     const val PREF_IMPORTED = "engine_imported"
     /** Bumped whenever the extracted payload layout/libraries change. */
-    const val PAYLOAD_VERSION = "wetype-${WeTypeProtocol.VERSION_NAME}-v3"
+    const val PAYLOAD_VERSION = "wetype-${WeTypeProtocol.VERSION_NAME}-v4"
 
     fun importedMarker(version: String, sha256: String, importId: String): String =
         "runtime:$version:$sha256:$importId:$PAYLOAD_VERSION"

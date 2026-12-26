@@ -1,14 +1,14 @@
 # WeBoard
 
-用微信输入法（WeType）4.0.2 的拼音引擎接管 Gboard 中文候选的 LSPosed 模块。
+用微信输入法（WeType）4.0.5 的拼音引擎接管 Gboard 中文候选的 LSPosed 模块。
 
 ## 工作方式
 
 - **模块 App**：只提供设置页、官方 APK 导入、设备关联/同步开关等界面，不常驻后台。
 - **Gboard 进程**：LSPosed 注入 `WeTypeKernel`，在进程内加载 fake-JNI harness（`libgwt_engine.so`）和从用户导入的官方 WeType APK 提取的引擎库/词库；引擎、wetap 推送长连接、剪贴板同步都在 Gboard 进程内运行。
 - **引擎**：26 键/9 键候选、选词学习、联想、拼写 Plus、云输入、设备组词库/常用语同步均由 WeType 引擎完成。
-- **跨设备能力**：统一使用 4.0.2（protocol 402）身份；设备组、常用语、个人词典、剪贴板同步、功能开关通过 `4814/*` 协议与官方服务端交互；剪贴板支持文字与图片（文字内联/大文本 COS，图片经 4814/60 获取 COS 上传地址并 AES/CTR 加密）；剪贴板更新使用 wetap 推送（eventType 4/7），无周期轮询；开关变化通过广播实时同步到设置页。
-- **无引擎载荷仓库**：仓库不包含微信 APK、引擎 `.so`、词库或反编译代码；用户在设置页导入官方 4.0.2 APK 后，由设备端校验、提取并修补。
+- **跨设备能力**：统一使用 4.0.5（protocol 402）身份；设备组、常用语、个人词典、剪贴板同步、功能开关通过 `4814/*` 协议与官方服务端交互；剪贴板支持文字与图片（文字内联/大文本 COS，图片经 4814/60 获取 COS 上传地址并 AES/CTR 加密）；剪贴板更新使用 wetap 推送（eventType 4/7），无周期轮询；开关变化通过广播实时同步到设置页。
+- **无引擎载荷仓库**：仓库不包含微信 APK、引擎 `.so`、词库或反编译代码；用户在设置页导入官方 4.0.5 APK 后，由设备端校验、提取并修补。
 
 ## 目录
 
@@ -98,7 +98,7 @@ https://nightly.link/YifePlayte/WeBoard/workflows/ci/main/app-release.zip
 ## 使用
 
 1. 安装 APK，在 LSPosed 中启用模块，作用域勾选 `com.google.android.inputmethod.latin`。
-2. 打开模块设置页，在「微信输入法引擎」导入官方微信输入法 4.0.2 APK（SHA-256 校验后，若授予 root 会自动重启 Gboard）。
+2. 打开模块设置页，在「微信输入法引擎」导入官方微信输入法 4.0.5 APK（SHA-256 校验后，若授予 root 会自动重启 Gboard）。
 3. 首次输入时 Gboard 从模块只读 Provider 拉取导入信息并在私有目录 `app_wetype_engine_guest/` 解压加载引擎；之后正常使用 Gboard 26 键/9 键中文输入。
 4. 需要跨设备同步时，在「设备关联」中用六位匹配码关联另一台设备；在「跨设备同步」中控制复制粘贴/个人词库/常用语开关。
 5. 模块设置页只用于配置，关闭后不需要保持后台。
@@ -107,7 +107,7 @@ https://nightly.link/YifePlayte/WeBoard/workflows/ci/main/app-release.zip
 
 - 引擎运行在 Gboard 进程内，内存与稳定性风险由 Gboard 进程承担。
 - Gboard hook 通过 DexKit 结构化解析适配，不按版本号硬禁用；18.8.4 为已验证基线，其他版本的部分 Hook 失败会在模块首页/「自动学习」页显示（并弹出初始化异常 Toast）。
-- 引擎库补丁依赖官方 4.0.2 APK 的固定版本（SHA-256 校验），其他版本需补充 `EngineSpecs` 与补丁偏移。
+- 引擎库补丁依赖官方 4.0.5 APK 的固定版本（SHA-256 校验），其他版本需补充 `EngineSpecs` 与补丁偏移。
 - 仅支持 `arm64-v8a`；仅重启 Gboard 使用 root（无 root 时 Toast 提示），导入/清除/身份与状态同步无需 root。
 - 引擎与词库归腾讯所有，仓库不包含、不再分发；使用需遵守腾讯条款。
 

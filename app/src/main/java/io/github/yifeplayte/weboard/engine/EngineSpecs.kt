@@ -16,13 +16,13 @@ object EngineSpecs {
     val ALL = listOf(
         EngineSpec(
             version = WeTypeProtocol.VERSION_NAME,
-            sha256 = "1a8a1f01a50a99c3c4140634e057855b655f0a8f896a071e6487f979e15093bb",
+            sha256 = "24f6f70d48aa6c5075378034f1d472bfede89124502c3e31643a7b416c0c0546",
             versionCode = WeTypeProtocol.VERSION_CODE,
-            md5 = "c7e916d7e4f16696efd46cc8e8c86b24",
-            scanSignature = 0x22B33DC,
-            fakeAppenderSite = 0x1F52700,
-            fakeAppenderAfter = 0x1F5271C,
-            cave = 0x5D0B00,
+            md5 = "f231c7de61e2f5b1b4f1a120e813e98a",
+            scanSignature = 0x23E707C,
+            fakeAppenderSite = 0x203D860,
+            fakeAppenderAfter = 0x203D87C,
+            cave = 0x5F7FB0,
         ),
     )
 

@@ -15,7 +15,7 @@ import java.io.File
  * Official wetap long connection used for device-group push notifications.
  *
  * Mirrors the official `:hld` process `ImeBusinessMgr`: initialize the wetap
- * business SDK with the unified 4.0.2 identity, then start the receive-notify
+ * business SDK with the unified 4.0.5 identity, then start the receive-notify
  * WebSocket. Notifications are forwarded to [onNotify] (eventType 4/7 are
  * clipboard push / clipboard refresh, 2/5/6/8/9/10 are group changes) and WS
  * connection changes to [onConnection].

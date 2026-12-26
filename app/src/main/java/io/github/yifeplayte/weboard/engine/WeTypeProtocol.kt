@@ -10,7 +10,7 @@ package io.github.yifeplayte.weboard.engine
  */
 object WeTypeProtocol {
     const val PROTOCOL = 402
-    const val VERSION_NAME = "4.0.2"
+    const val VERSION_NAME = "4.0.5"
     const val VERSION_CODE = 60201
     const val APP_VER = "$VERSION_NAME.$VERSION_CODE"
     const val SYSTEM_VERSION = "35"

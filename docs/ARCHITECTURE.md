@@ -45,7 +45,7 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 ```
 
 模块 APK 不包含微信 APK、引擎 `.so`、词库或反编译代码。用户在设置页导入官方
-4.0.2 APK 后，`EngineImport` 校验 SHA-256 并保存到模块私有目录；Gboard 进程启动时
+4.0.5 APK 后，`EngineImport` 校验 SHA-256 并保存到模块私有目录；Gboard 进程启动时
 `WeTypeKernel` 通过只读 `EnginePayloadProvider` 拉取 meta/APK 到私有目录
 `app_wetype_engine_guest/` 并在进程内解压、修补和加载引擎。仅重启 Gboard 使用 root，
 无 root 时 `HostRestart` 弹 Toast 提示。
@@ -64,7 +64,7 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 
 ## 身份与协议
 
-- 统一身份为 4.0.2 / protocol 402，常量集中在 `engine/WeTypeProtocol.kt`；C 侧通过
+- 统一身份为 4.0.5 / protocol 402，常量集中在 `engine/WeTypeProtocol.kt`；C 侧通过
   `WETYPE_APP_VER`/`WETYPE_PACKAGE_TYPE` 环境变量接收，缺失时启动失败。
 - 模块 UI 通过 `WeChatPairing` 使用 `4814/*` 协议管理设备组、常用语、个人词典、
   跨设备剪贴板与功能开关；请求使用 ECDH 共享密钥 + AES/ECB + 手写 protobuf/Snappy，
@@ -133,5 +133,5 @@ Gboard 进程 (com.google.android.inputmethod.latin)
 
 - Gboard hook 不按 `versionName` 硬禁用；18.8.4 为已验证基线，其他版本通过
   DexKit 结构化解析尝试适配，解析/Hook 失败在模块首页与「自动学习」页可见。
-- 引擎补丁仅支持官方 4.0.2 APK 的固定偏移；新版本需重新分析并更新 `EngineSpecs`。
+- 引擎补丁仅支持官方 4.0.5 APK 的固定偏移；新版本需重新分析并更新 `EngineSpecs`。
 - 只有重启 Gboard 依赖 root（libsu）；无 root 时 Toast 提示，导入/清除/身份与状态同步无需 root。

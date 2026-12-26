@@ -9,7 +9,7 @@ import org.json.JSONObject
 
 /**
  * Keeps the module UI's remote preference and the Gboard process's guest
- * identity file on the same unified 4.0.2 identity.
+ * identity file on the same unified 4.0.5 identity.
  *
  * The Gboard process can read/write its own guest file while LSPosed remote
  * preferences are read-only there; the UI process writes remote prefs and

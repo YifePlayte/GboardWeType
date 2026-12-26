@@ -99,7 +99,7 @@ class WeChatPairingTest {
         val stamp = 1_700_000_000_000L
         val header = listOf(
             "vid" to uin.toString(),
-            "app_ver" to "4.0.2.60201",
+            "app_ver" to "4.0.5.60201",
             "platform" to "1",
             "device" to deviceInfo,
             "channelid" to "",
@@ -141,7 +141,7 @@ class WeChatPairingTest {
         assertEquals("5289DF737DF57326FCDD22597AFB1FAC", headers["Kb-BodyMd5"])
         assertEquals("0011223344556677", headers["Kb-TraceId"])
         assertEquals(
-            "36FD981AD266666752BA9157A6A5093B03278D5227D3FFFC7150436DB3ECDE95",
+            "DE07B4BE84F15EDE7E5E2204262B6BF67030C9C62A9A845F82F1E540E716359C",
             headers["Kb-Sign"],
         )
     }
